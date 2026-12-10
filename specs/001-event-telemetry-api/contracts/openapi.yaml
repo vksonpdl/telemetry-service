@@ -1,0 +1,145 @@
+openapi: 3.0.3
+info:
+  title: Event Telemetry Service API
+  version: 1.0.0
+  description: Standalone REST API for application event ingestion with end-to-end OpenTelemetry tracing and Micrometer metrics.
+paths:
+  /api/v1/events:
+    post:
+      summary: Ingest an application event
+      operationId: ingestEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventIngestionRequest'
+      responses:
+        '202':
+          description: Event accepted for ingestion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventIngestionResponse'
+        '400':
+          description: Validation error, invalid severity, or malformed JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/events/summary:
+    get:
+      summary: Retrieve aggregated event summary grouped by eventType and severity
+      operationId: getEventSummary
+      responses:
+        '200':
+          description: Aggregated summary of ingested events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventSummaryResponse'
+  /actuator/health:
+    get:
+      summary: Service health status
+      responses:
+        '200':
+          description: Service is UP
+  /actuator/metrics:
+    get:
+      summary: Micrometer metric names
+      responses:
+        '200':
+          description: List of registered metric names
+  /actuator/prometheus:
+    get:
+      summary: Prometheus scrape endpoint
+      responses:
+        '200':
+          description: Prometheus text exposition format
+components:
+  schemas:
+    Severity:
+      type: string
+      enum: [INFO, WARN, ERROR]
+    EventIngestionRequest:
+      type: object
+      required:
+        - eventType
+        - sourceService
+        - severity
+      properties:
+        eventType:
+          type: string
+          minLength: 1
+          example: USER_LOGIN
+        sourceService:
+          type: string
+          minLength: 1
+          example: auth-service
+        severity:
+          $ref: '#/components/schemas/Severity'
+        durationMs:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          example: 42
+        metadata:
+          type: object
+          additionalProperties: true
+          nullable: true
+          example:
+            region: us-east-1
+    EventIngestionResponse:
+      type: object
+      required:
+        - eventId
+        - traceId
+        - status
+        - recordedAt
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        traceId:
+          type: string
+          example: 4bf92f3577b34da6a3ce929d0e0e4736
+        status:
+          type: string
+          example: ACCEPTED
+        recordedAt:
+          type: string
+          format: date-time
+    EventSummaryResponse:
+      type: object
+      required:
+        - totalEvents
+        - byEventType
+      properties:
+        totalEvents:
+          type: integer
+          format: int64
+          example: 5
+        byEventType:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: integer
+              format: int64
+          example:
+            USER_LOGIN:
+              INFO: 4
+              ERROR: 1
+    ErrorResponse:
+      type: object
+      required:
+        - errorCode
+        - errorMessage
+      properties:
+        errorCode:
+          type: string
+          example: INVALID_SEVERITY
+        errorMessage:
+          type: string
+          example: "Invalid severity value. Allowed values: INFO, WARN, ERROR"

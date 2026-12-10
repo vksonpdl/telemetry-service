@@ -1,0 +1,170 @@
+package com.example.telemetry.service;
+
+import com.example.telemetry.exception.EventNotFoundException;
+import com.example.telemetry.model.EventIngestionRequest;
+import com.example.telemetry.model.EventIngestionResponse;
+import com.example.telemetry.model.EventSummaryResponse;
+import com.example.telemetry.model.TelemetryEvent;
+import com.example.telemetry.store.InMemoryEventStore;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Core service that processes incoming telemetry events inside a custom OpenTelemetry span
+ * and updates thread-safe in-memory aggregations and Micrometer metrics.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class EventIngestionService {
+
+    private static final String SPAN_NAME = "telemetry.event.ingest";
+    private static final String ACCEPTED_STATUS = "ACCEPTED";
+    private static final String FALLBACK_TRACE_ID = "no-trace";
+
+    private final InMemoryEventStore eventStore;
+    private final TelemetryMetricsRecorder metricsRecorder;
+    private final Tracer tracer;
+
+    /**
+     * Validates, traces, stores, and records metrics for an incoming event.
+     */
+    public EventIngestionResponse ingest(EventIngestionRequest request) {
+        long startNanos = System.nanoTime();
+        Span customSpan = startCustomSpan(request);
+        try (Tracer.SpanInScope ignored = openSpanScope(customSpan)) {
+            String traceId = resolveTraceId(customSpan);
+            String eventId = UUID.randomUUID().toString();
+            Instant recordedAt = Instant.now();
+
+            Map<String, Object> safeMetadata = request.getMetadata() != null
+                    ? Collections.unmodifiableMap(request.getMetadata())
+                    : Collections.emptyMap();
+
+            TelemetryEvent event = TelemetryEvent.builder()
+                    .eventId(eventId)
+                    .eventType(request.getEventType())
+                    .sourceService(request.getSourceService())
+                    .severity(request.getSeverity())
+                    .durationMs(request.getDurationMs())
+                    .metadata(safeMetadata)
+                    .traceId(traceId)
+                    .recordedAt(recordedAt)
+                    .build();
+
+            eventStore.record(event);
+            metricsRecorder.recordEventIngested(
+                    event.getEventType(),
+                    event.getSourceService(),
+                    event.getSeverity());
+
+            log.info("Ingested telemetry event eventId={} eventType={} sourceService={} severity={}",
+                    eventId, event.getEventType(), event.getSourceService(), event.getSeverity());
+
+            return EventIngestionResponse.builder()
+                    .eventId(eventId)
+                    .traceId(traceId)
+                    .status(ACCEPTED_STATUS)
+                    .recordedAt(recordedAt)
+                    .build();
+        } finally {
+            endCustomSpan(customSpan);
+            metricsRecorder.recordProcessingDuration(System.nanoTime() - startNanos);
+        }
+    }
+
+    /**
+     * Returns an aggregated snapshot of all ingested events grouped by eventType and severity.
+     */
+    public EventSummaryResponse getSummary() {
+        log.info("Fetching aggregated telemetry event summary");
+        return EventSummaryResponse.builder()
+                .totalEvents(eventStore.getTotalEvents())
+                .byEventType(eventStore.getSummarySnapshot())
+                .build();
+    }
+
+    /**
+     * Returns persisted telemetry events in chronological order, optionally filtered by exact eventType.
+     */
+    public List<TelemetryEvent> getEvents(String eventType) {
+        if (eventType == null) {
+            log.info("Fetching all persisted telemetry events");
+            return eventStore.getAllEvents();
+        }
+        if (eventType.isBlank()) {
+            throw new IllegalArgumentException("eventType filter must not be blank");
+        }
+        log.info("Fetching persisted telemetry events filtered by eventType={}", eventType);
+        return eventStore.getEventsByType(eventType);
+    }
+
+    /**
+     * Returns a single persisted telemetry event by its unique eventId.
+     */
+    public TelemetryEvent getEventById(String eventId) {
+        log.info("Fetching persisted telemetry event eventId={}", eventId);
+        return eventStore.findById(eventId)
+                .orElseThrow(() -> new EventNotFoundException(eventId));
+    }
+
+    private Span startCustomSpan(EventIngestionRequest request) {
+        try {
+            Span span = tracer.nextSpan().name(SPAN_NAME);
+            span.tag("telemetry.event.type", request.getEventType());
+            span.tag("telemetry.source.service", request.getSourceService());
+            span.tag("telemetry.severity", request.getSeverity().name());
+            return span.start();
+        } catch (RuntimeException ex) {
+            log.warn("Failed to start custom telemetry span: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private Tracer.SpanInScope openSpanScope(Span span) {
+        if (span == null) {
+            return null;
+        }
+        try {
+            return tracer.withSpan(span);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to bind span scope: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private void endCustomSpan(Span span) {
+        if (span == null) {
+            return;
+        }
+        try {
+            span.end();
+        } catch (RuntimeException ex) {
+            log.warn("Failed to end custom telemetry span: {}", ex.getMessage());
+        }
+    }
+
+    private String resolveTraceId(Span span) {
+        try {
+            if (span != null && span.context() != null && span.context().traceId() != null) {
+                return span.context().traceId();
+            }
+            Span current = tracer.currentSpan();
+            if (current != null && current.context() != null && current.context().traceId() != null) {
+                return current.context().traceId();
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Failed to resolve traceId from span context: {}", ex.getMessage());
+        }
+        return FALLBACK_TRACE_ID;
+    }
+}

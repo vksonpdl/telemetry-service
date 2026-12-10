@@ -1,0 +1,252 @@
+package com.example.telemetry.controller;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@AutoConfigureObservability
+@ExtendWith(OutputCaptureExtension.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+class EventControllerIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Test
+    void postValidEventReturns202AndUpdatesSummaryAndMetrics(CapturedOutput output) throws Exception {
+        String payload = """
+                {
+                  "eventType": "USER_LOGIN",
+                  "sourceService": "auth-service",
+                  "severity": "INFO",
+                  "durationMs": 42,
+                  "metadata": {"region": "us-east-1"}
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isAccepted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.eventId", notNullValue()))
+                .andExpect(jsonPath("$.traceId", notNullValue()))
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.recordedAt", notNullValue()));
+
+        mockMvc.perform(get("/api/v1/events/summary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalEvents").value(1))
+                .andExpect(jsonPath("$.byEventType.USER_LOGIN.INFO").value(1));
+
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+
+        mockMvc.perform(get("/actuator/metrics"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("telemetry_events_ingested_total")))
+                .andExpect(content().string(containsString("telemetry_event_processing_duration")))
+                .andExpect(content().string(containsString("telemetry_api_request_duration")))
+                .andExpect(content().string(containsString("telemetry_api_requests_total")));
+
+        assertThat(output.getOut()).contains("traceId").contains("spanId");
+    }
+
+    @Test
+    void postEventWithoutOptionalFieldsReturns202() throws Exception {
+        String payload = """
+                {
+                  "eventType": "CACHE_MISS",
+                  "sourceService": "catalog-service",
+                  "severity": "WARN"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+    }
+
+    @Test
+    void emptySummaryReturnsZeroTotal() throws Exception {
+        mockMvc.perform(get("/api/v1/events/summary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalEvents").value(0))
+                .andExpect(jsonPath("$.byEventType").isMap());
+    }
+
+    @Test
+    void invalidPayloadsReturn400WithStandardizedErrorAndIncrementErrorMetric() throws Exception {
+        String missingFieldPayload = """
+                {
+                  "sourceService": "auth-service",
+                  "severity": "INFO"
+                }
+                """;
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(missingFieldPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
+
+        String invalidSeverityPayload = """
+                {
+                  "eventType": "USER_LOGIN",
+                  "sourceService": "auth-service",
+                  "severity": "CRITICAL"
+                }
+                """;
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidSeverityPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_SEVERITY"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
+
+        String negativeDurationPayload = """
+                {
+                  "eventType": "USER_LOGIN",
+                  "sourceService": "auth-service",
+                  "severity": "ERROR",
+                  "durationMs": -5
+                }
+                """;
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(negativeDurationPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{invalid-json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("MALFORMED_JSON"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
+
+        mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("telemetry_events_errors_total")))
+                .andExpect(content().string(containsString("errorCode=\"INVALID_SEVERITY\"")))
+                .andExpect(content().string(containsString("errorCode=\"MALFORMED_JSON\"")))
+                .andExpect(content().string(containsString("errorCode=\"VALIDATION_ERROR\"")));
+    }
+
+    @Test
+    void getEventsReturnsEmptyListWhenNoEventsStored() throws Exception {
+        mockMvc.perform(get("/api/v1/events"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void getEventsSupportsFullListingFilteringBlankValidationAndLookupById(CapturedOutput output) throws Exception {
+        String firstPayload = """
+                {
+                  "eventType": "ORDER_CREATED",
+                  "sourceService": "order-service",
+                  "severity": "INFO",
+                  "durationMs": 42,
+                  "metadata": {"message": "Order 1001 created", "orderId": "1001"}
+                }
+                """;
+        String secondPayload = """
+                {
+                  "eventType": "PAYMENT_FAILED",
+                  "sourceService": "payment-service",
+                  "severity": "ERROR",
+                  "metadata": {"message": "Gateway timeout"}
+                }
+                """;
+
+        String firstResponse = mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(firstPayload))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        String firstEventId = objectMapper.readTree(firstResponse).get("eventId").asText();
+
+        String secondResponse = mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(secondPayload))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        String secondEventId = objectMapper.readTree(secondResponse).get("eventId").asText();
+
+        mockMvc.perform(get("/api/v1/events"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].eventId").value(firstEventId))
+                .andExpect(jsonPath("$[0].metadata.message").value("Order 1001 created"))
+                .andExpect(jsonPath("$[1].eventId").value(secondEventId))
+                .andExpect(jsonPath("$[1].metadata.message").value("Gateway timeout"));
+
+        mockMvc.perform(get("/api/v1/events").param("eventType", "PAYMENT_FAILED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].eventId").value(secondEventId))
+                .andExpect(jsonPath("$[0].eventType").value("PAYMENT_FAILED"));
+
+        mockMvc.perform(get("/api/v1/events").param("eventType", "DOES_NOT_EXIST"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        mockMvc.perform(get("/api/v1/events").param("eventType", "   "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
+
+        mockMvc.perform(get("/api/v1/events/{eventId}", firstEventId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eventId").value(firstEventId))
+                .andExpect(jsonPath("$.sourceService").value("order-service"))
+                .andExpect(jsonPath("$.metadata.orderId").value("1001"));
+
+        mockMvc.perform(get("/api/v1/events/{eventId}", "unknown-event-id"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("EVENT_NOT_FOUND"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
+
+        mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("endpoint=\"/api/v1/events\"")))
+                .andExpect(content().string(containsString("endpoint=\"/api/v1/events/{eventId}\"")))
+                .andExpect(content().string(containsString("errorCode=\"EVENT_NOT_FOUND\"")))
+                .andExpect(content().string(containsString("errorCode=\"VALIDATION_ERROR\"")));
+
+        assertThat(output.getOut()).contains("traceId").contains("spanId");
+    }
+}

@@ -1,0 +1,112 @@
+openapi: 3.0.3
+info:
+  title: Telemetry Service Event Retrieval API
+  version: 1.1.0
+  description: Endpoints for retrieving persisted telemetry events from InMemoryEventStore.
+paths:
+  /api/v1/events:
+    get:
+      summary: List stored telemetry events
+      description: Returns all persisted telemetry events in chronological ingestion order, optionally filtered by exact eventType.
+      operationId: getEvents
+      parameters:
+        - name: eventType
+          in: query
+          required: false
+          description: Optional exact eventType filter. If provided, must not be blank or whitespace-only.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: List of matching telemetry events (empty array if none match)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TelemetryEvent'
+        '400':
+          description: Blank or whitespace-only eventType query parameter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                errorCode: VALIDATION_ERROR
+                errorMessage: eventType filter must not be blank
+  /api/v1/events/{eventId}:
+    get:
+      summary: Retrieve a single telemetry event by ID
+      description: Returns the complete TelemetryEvent matching the specified eventId.
+      operationId: getEventById
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          description: Unique identifier of the telemetry event
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Matching telemetry event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryEvent'
+        '404':
+          description: Event not found for the given eventId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                errorCode: EVENT_NOT_FOUND
+                errorMessage: Telemetry event not found for eventId=unknown-id
+components:
+  schemas:
+    Severity:
+      type: string
+      enum: [INFO, WARN, ERROR]
+    TelemetryEvent:
+      type: object
+      required:
+        - eventId
+        - eventType
+        - sourceService
+        - severity
+        - metadata
+        - traceId
+        - recordedAt
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+        sourceService:
+          type: string
+        severity:
+          $ref: '#/components/schemas/Severity'
+        durationMs:
+          type: integer
+          format: int64
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties: true
+        traceId:
+          type: string
+        recordedAt:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      required:
+        - errorCode
+        - errorMessage
+      properties:
+        errorCode:
+          type: string
+        errorMessage:
+          type: string

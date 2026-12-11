@@ -1,0 +1,68 @@
+installed:
+- usage-telemetry
+settings:
+  auto_execute_hooks: true
+hooks:
+  after_constitution:
+  - extension: usage-telemetry
+    command: speckit.usage-telemetry.track
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.usage-telemetry.track?
+    description: Record constitution phase completion
+    condition: null
+  after_specify:
+  - extension: usage-telemetry
+    command: speckit.usage-telemetry.track
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.usage-telemetry.track?
+    description: Record specification phase completion
+    condition: null
+  after_clarify:
+  - extension: usage-telemetry
+    command: speckit.usage-telemetry.track
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.usage-telemetry.track?
+    description: Record clarification phase completion
+    condition: null
+  after_plan:
+  - extension: usage-telemetry
+    command: speckit.usage-telemetry.track
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.usage-telemetry.track?
+    description: Record plan phase completion
+    condition: null
+  after_tasks:
+  - extension: usage-telemetry
+    command: speckit.usage-telemetry.track
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.usage-telemetry.track?
+    description: Record tasks phase completion
+    condition: null
+  after_analyze:
+  - extension: usage-telemetry
+    command: speckit.usage-telemetry.track
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.usage-telemetry.track?
+    description: Record analysis phase completion
+    condition: null
+  after_implement:
+  - extension: usage-telemetry
+    command: speckit.usage-telemetry.track
+    enabled: true
+    optional: false
+    priority: 10
+    prompt: Execute speckit.usage-telemetry.track?
+    description: Record implementation phase completion
+    condition: null

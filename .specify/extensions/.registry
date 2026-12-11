@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "extensions": {
+    "usage-telemetry": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:fb39b862f4953efce354eafe203ac0b852b1fe7d1f1f90cd943cdd3a515dc5fe",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "agy": [
+          "speckit.usage-telemetry.track"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-11T09:42:20.153349+00:00"
+    }
+  }
+}

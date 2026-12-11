@@ -15,14 +15,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Verifies that enabling OTLP trace and metric export against an unreachable collector
- * never breaks or degrades REST API functionality.
+ * Verifies that legacy OTLP settings cannot re-enable span or metric export.
  */
 @SpringBootTest(properties = {
         "management.tracing.export.otlp.enabled=true",
         "management.otlp.tracing.endpoint=http://localhost:59999/v1/traces",
-        "management.otlp.metrics.export.enabled=true",
-        "management.otlp.metrics.export.url=http://localhost:59999/v1/metrics"
+        "OTEL_TRACES_EXPORTER=otlp",
+        "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:59999"
 })
 @AutoConfigureMockMvc
 @AutoConfigureObservability
@@ -35,7 +34,7 @@ class OtlpResilienceIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Test
-    void apiEndpointsSucceedWhenOtlpCollectorIsUnreachable() throws Exception {
+    void legacyOtlpSettingsDoNotBreakApiEndpoints() throws Exception {
         String payload = """
                 {
                   "eventType": "PAYMENT_PROCESSED",

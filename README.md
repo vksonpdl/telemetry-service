@@ -26,14 +26,13 @@ Standalone Java 17 / Spring Boot 3 REST microservice for ingesting, querying, an
 `telemetry-service` (`com.example:telemetry-service:1.0.0-SNAPSHOT`) provides a lightweight, observable HTTP JSON API for recording and inspecting application events across distributed systems.
 
 - **In-Memory Storage**: Events are stored in a thread-safe in-memory store (`InMemoryEventStore` backed by `ConcurrentLinkedDeque`, `ConcurrentHashMap`, and `LongAdder`), preserving chronological order and providing fast point-in-time aggregations. Data is not persisted across service restarts.
-- **Non-Blocking Observability**: Every request is instrumented with distributed tracing, structured JSON logs, and Micrometer metrics while isolating telemetry export failures so they never degrade API availability.
+- **Non-Blocking Observability**: Every request is instrumented with local tracing context, structured JSON logs, and Micrometer metrics. OTLP span export is not supported.
 
 ### Repository Layout
 
 ```text
 telemetry-service/
 ├── README.md                              # Root service documentation (this file)
-├── docker-compose.yml                     # Local Jaeger all-in-one OTLP collector & UI
 ├── pom.xml                                # Maven build & dependency configuration
 ├── src/
 │   ├── main/
@@ -46,7 +45,7 @@ telemetry-service/
 │   │   │   ├── service/                   # Ingestion, querying, tracing & metrics
 │   │   │   └── store/                     # Thread-safe in-memory event store
 │   │   └── resources/
-│   │       ├── application.yml            # Server, Actuator, OTLP & logging config
+│   │       ├── application.yml            # Server, Actuator, tracing & logging config
 │   │       └── static/                    # Same-origin Single Page Dashboard (index.html, styles.css, app.js)
 │   └── test/
 │       └── java/com/example/telemetry/    # JUnit 5 unit & integration tests
@@ -68,10 +67,8 @@ telemetry-service/
 | Testing | JUnit 5 & Spring Boot Test | `spring-boot-starter-test` | Unit and integration testing |
 | Health & Metrics Endpoints | Spring Boot Actuator | `spring-boot-starter-actuator` | Exposes `/actuator/health`, `/metrics`, `/prometheus` |
 | Distributed Tracing | Micrometer Tracing (OTel) | `io.micrometer:micrometer-tracing-bridge-otel` | Trace/span context propagation (`traceId`, `spanId`) |
-| Telemetry Export | OpenTelemetry OTLP Exporter | `io.opentelemetry:opentelemetry-exporter-otlp` | Exports traces and metrics over OTLP HTTP |
 | Metrics Scraping | Micrometer Prometheus Registry | `io.micrometer:micrometer-registry-prometheus` | Exposes Prometheus-formatted metrics |
 | Structured Logging | Logstash Console Format | Spring Boot `logging.structured.format.console: logstash` | JSON console logs with trace/span correlation |
-| Local Trace Collector | Jaeger (Docker Compose) | `jaegertracing/all-in-one:latest` | Optional local OTLP receiver & trace UI |
 
 ---
 
@@ -290,7 +287,8 @@ curl -s http://localhost:8080/api/v1/events/summary
   - `telemetry_api_request_duration` — Timer tagged by `endpoint` and `outcome`
   - `telemetry_api_requests_total` — Counter tagged by `endpoint`, `outcome`, and `errorCode`
 - **Resilient Telemetry Isolation**:
-  - Custom span lifecycle operations and metric recording in `EventIngestionService` and `TelemetryMetricsRecorder` catch and log runtime errors without propagating exceptions, and OTLP export uses short timeouts (`2s`) so unreachable collectors never block or break REST responses.
+  - Custom span lifecycle operations and metric recording in `EventIngestionService` and `TelemetryMetricsRecorder` catch and log runtime errors without propagating exceptions.
+  - OTLP span and metrics export is intentionally unavailable; legacy OTLP environment variables do not enable it.
 
 ---
 
@@ -300,7 +298,7 @@ curl -s http://localhost:8080/api/v1/events/summary
 
 - **Java**: JDK 17+
 - **Maven**: Apache Maven 3.9+
-- **Docker & Docker Compose** *(optional)*: Required only if running a local Jaeger OTLP collector.
+- **Docker & Docker Compose** *(optional)*: Docker is not required to run or validate the service.
 
 ### Configuration (Environment Variables)
 
@@ -310,29 +308,14 @@ All defaults are defined in [src/main/resources/application.yml](src/main/resour
 |---|---|---|
 | `SERVER_PORT` | `8080` | HTTP server port |
 | `TRACING_SAMPLING_PROBABILITY` | `1.0` | Trace sampling probability (`0.0`–`1.0`) |
-| `OTLP_TRACING_ENABLED` | `false` | Enable OTLP trace export |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `http://localhost:4318/v1/traces` | OTLP HTTP traces endpoint |
-| `OTLP_METRICS_ENABLED` | `false` | Enable OTLP metrics export |
-| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | `http://localhost:4318/v1/metrics` | OTLP HTTP metrics endpoint |
+| OTLP exporter settings | Unsupported | OTLP span or metrics export is not installed or enabled; legacy values are ignored |
 
 ### Run Locally
 
-1. **Start the service** (OTLP export disabled by default):
+1. **Start the service** (no OTLP collector is required):
 
    ```bash
    mvn spring-boot:run
-   ```
-
-2. **(Optional) Start Jaeger for local OTLP tracing**:
-
-   ```bash
-   docker compose up -d
-   ```
-
-   Jaeger exposes its UI at `http://localhost:16686`, OTLP gRPC on `4317`, and OTLP HTTP on `4318`. Enable trace export when starting the service:
-
-   ```bash
-   OTLP_TRACING_ENABLED=true mvn spring-boot:run
    ```
 
 ### Run Automated Tests

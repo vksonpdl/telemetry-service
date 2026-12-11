@@ -1,6 +1,7 @@
 package com.example.telemetry.service;
 
 import com.example.telemetry.exception.EventNotFoundException;
+import com.example.telemetry.model.DashboardResponse;
 import com.example.telemetry.model.EventIngestionRequest;
 import com.example.telemetry.model.EventIngestionResponse;
 import com.example.telemetry.model.EventSummaryResponse;
@@ -12,7 +13,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +33,13 @@ public class EventIngestionService {
     private static final String SPAN_NAME = "telemetry.event.ingest";
     private static final String ACCEPTED_STATUS = "ACCEPTED";
     private static final String FALLBACK_TRACE_ID = "no-trace";
+    private static final String DEFAULT_DASHBOARD_PERIOD = "1d";
+    private static final Map<String, Duration> PERIOD_DURATIONS = Map.of(
+            "1h", Duration.ofHours(1),
+            "1d", Duration.ofDays(1),
+            "10d", Duration.ofDays(10),
+            "30d", Duration.ofDays(30)
+    );
 
     private final InMemoryEventStore eventStore;
     private final TelemetryMetricsRecorder metricsRecorder;
@@ -97,15 +107,63 @@ public class EventIngestionService {
      * Returns persisted telemetry events in chronological order, optionally filtered by exact eventType.
      */
     public List<TelemetryEvent> getEvents(String eventType) {
-        if (eventType == null) {
-            log.info("Fetching all persisted telemetry events");
-            return eventStore.getAllEvents();
-        }
-        if (eventType.isBlank()) {
+        return getEvents(eventType, null, null);
+    }
+
+    /**
+     * Returns persisted telemetry events in chronological order, optionally filtered by eventType and time window.
+     */
+    public List<TelemetryEvent> getEvents(String eventType, String period, String since) {
+        if (eventType != null && eventType.isBlank()) {
             throw new IllegalArgumentException("eventType filter must not be blank");
         }
-        log.info("Fetching persisted telemetry events filtered by eventType={}", eventType);
-        return eventStore.getEventsByType(eventType);
+        Instant cutoff = resolveCutoff(period, since, false);
+        log.info("Fetching persisted telemetry events eventType={} period={} since={}", eventType, period, since);
+        if (cutoff == null) {
+            return eventType == null ? eventStore.getAllEvents() : eventStore.getEventsByType(eventType);
+        }
+        return eventStore.getEventsSince(cutoff, eventType);
+    }
+
+    /**
+     * Returns an aggregated dashboard projection for the requested time window and error log page.
+     */
+    public DashboardResponse getDashboard(String period, String since, int page) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Parameter 'page' must be >= 0");
+        }
+        Instant cutoff = resolveCutoff(period, since, true);
+        String resolvedPeriod = (since != null) ? "custom" : (period != null ? period : DEFAULT_DASHBOARD_PERIOD);
+        log.info("Fetching dashboard telemetry projection period={} since={} page={}", resolvedPeriod, cutoff, page);
+        return eventStore.getDashboardSummary(cutoff, resolvedPeriod, page);
+    }
+
+    private Instant resolveCutoff(String period, String since, boolean defaultToOneDay) {
+        if (period != null && since != null) {
+            throw new IllegalArgumentException("Parameters 'period' and 'since' are mutually exclusive");
+        }
+        if (since != null) {
+            if (since.isBlank()) {
+                throw new IllegalArgumentException("Invalid 'since' timestamp. Expected ISO-8601 format");
+            }
+            try {
+                return Instant.parse(since);
+            } catch (DateTimeParseException ex) {
+                throw new IllegalArgumentException("Invalid 'since' timestamp '" + since + "'. Expected ISO-8601 format");
+            }
+        }
+        if (period != null) {
+            Duration duration = PERIOD_DURATIONS.get(period);
+            if (duration == null) {
+                throw new IllegalArgumentException(
+                        "Invalid period '" + period + "'. Allowed values: 1h, 1d, 10d, 30d");
+            }
+            return Instant.now().minus(duration);
+        }
+        if (defaultToOneDay) {
+            return Instant.now().minus(PERIOD_DURATIONS.get(DEFAULT_DASHBOARD_PERIOD));
+        }
+        return null;
     }
 
     /**

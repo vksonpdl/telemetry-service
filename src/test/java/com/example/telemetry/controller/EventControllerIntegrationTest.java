@@ -19,6 +19,7 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -245,6 +246,96 @@ class EventControllerIntegrationTest {
                 .andExpect(content().string(containsString("endpoint=\"/api/v1/events\"")))
                 .andExpect(content().string(containsString("endpoint=\"/api/v1/events/{eventId}\"")))
                 .andExpect(content().string(containsString("errorCode=\"EVENT_NOT_FOUND\"")))
+                .andExpect(content().string(containsString("errorCode=\"VALIDATION_ERROR\"")));
+
+        assertThat(output.getOut()).contains("traceId").contains("spanId");
+    }
+
+    @Test
+    void dashboardViewSupportsTimeWindowPaginationAndValidationErrors(CapturedOutput output) throws Exception {
+        for (int i = 0; i < 7; i++) {
+            String severity = (i < 6) ? "ERROR" : "INFO";
+            String payload = """
+                    {
+                      "eventType": "speckit.plan.completed",
+                      "sourceService": "speckit-cli",
+                      "severity": "%s",
+                      "durationMs": %d,
+                      "metadata": {
+                        "user": "user-%d@example.com",
+                        "runtime": "powershell",
+                        "feature": "004-telemetry-observability-dashboard",
+                        "agent": "antigravity",
+                        "repo": "telemetry-service",
+                        "error": "Failure detail %d"
+                      }
+                    }
+                    """.formatted(severity, 100 * (i + 1), i % 3, i);
+            mockMvc.perform(post("/api/v1/events")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isAccepted());
+        }
+
+        // Dashboard mode page 0
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "dashboard")
+                        .param("period", "1d")
+                        .param("page", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.period").value("1d"))
+                .andExpect(jsonPath("$.topUsers.length()").value(3))
+                .andExpect(jsonPath("$.slowestEvents.length()").value(5))
+                .andExpect(jsonPath("$.slowestEvents[0].durationMs").value(700))
+                .andExpect(jsonPath("$.errors.size").value(5))
+                .andExpect(jsonPath("$.errors.totalElements").value(6))
+                .andExpect(jsonPath("$.errors.totalPages").value(2))
+                .andExpect(jsonPath("$.errors.content.length()").value(5));
+
+        // Dashboard mode page 1
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "dashboard")
+                        .param("period", "1d")
+                        .param("page", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errors.page").value(1))
+                .andExpect(jsonPath("$.errors.content.length()").value(1));
+
+        // Backward-compatible list mode with period filter
+        mockMvc.perform(get("/api/v1/events").param("period", "1h"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(7));
+
+        // Invalid query parameters return standardized ErrorResponse
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "dashboard")
+                        .param("period", "7d"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
+
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "unknown"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "dashboard")
+                        .param("page", "not-a-number"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+
+        // Static SPA hosted at root / (forwards to /index.html)
+        mockMvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("index.html"));
+
+        mockMvc.perform(get("/index.html"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Spec Kit Telemetry Observability")));
+
+        mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
                 .andExpect(content().string(containsString("errorCode=\"VALIDATION_ERROR\"")));
 
         assertThat(output.getOut()).contains("traceId").contains("spanId");

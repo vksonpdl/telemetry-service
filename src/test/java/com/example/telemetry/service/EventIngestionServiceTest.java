@@ -1,6 +1,7 @@
 package com.example.telemetry.service;
 
 import com.example.telemetry.exception.EventNotFoundException;
+import com.example.telemetry.model.DashboardResponse;
 import com.example.telemetry.model.EventIngestionRequest;
 import com.example.telemetry.model.EventIngestionResponse;
 import com.example.telemetry.model.Severity;
@@ -145,5 +146,33 @@ class EventIngestionServiceTest {
         assertThatThrownBy(() -> service.getEventById("missing-id"))
                 .isInstanceOf(EventNotFoundException.class)
                 .hasMessageContaining("missing-id");
+    }
+
+    @Test
+    void getEventsAndDashboardValidatePeriodSinceAndPage() {
+        DashboardResponse defaultDashboard = service.getDashboard(null, null, 0);
+        assertThat(defaultDashboard.getPeriod()).isEqualTo("1d");
+        assertThat(defaultDashboard.getSince()).isNotNull();
+        assertThat(defaultDashboard.getErrors().getSize()).isEqualTo(5);
+
+        DashboardResponse customSince = service.getDashboard(null, "2026-12-01T00:00:00Z", 0);
+        assertThat(customSince.getPeriod()).isEqualTo("custom");
+
+        assertThat(service.getEvents(null, "1h", null)).isEmpty();
+        assertThat(service.getEvents(null, "10d", null)).isEmpty();
+        assertThat(service.getEvents(null, "30d", null)).isEmpty();
+
+        assertThatThrownBy(() -> service.getDashboard("7d", null, 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid period");
+        assertThatThrownBy(() -> service.getDashboard("1d", "2026-12-01T00:00:00Z", 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("mutually exclusive");
+        assertThatThrownBy(() -> service.getDashboard(null, "not-a-timestamp", 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid 'since'");
+        assertThatThrownBy(() -> service.getDashboard("1d", null, -1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("page");
     }
 }

@@ -1,5 +1,6 @@
 package com.example.telemetry.controller;
 
+import com.example.telemetry.model.DashboardResponse;
 import com.example.telemetry.model.EventIngestionRequest;
 import com.example.telemetry.model.EventIngestionResponse;
 import com.example.telemetry.model.EventSummaryResponse;
@@ -64,12 +65,27 @@ public class EventController {
     }
 
     @GetMapping
-    public ResponseEntity<List<TelemetryEvent>> getEvents(
-            @RequestParam(required = false) String eventType) {
+    public ResponseEntity<?> getEvents(
+            @RequestParam(required = false) String eventType,
+            @RequestParam(required = false) String period,
+            @RequestParam(required = false) String since,
+            @RequestParam(required = false) String view,
+            @RequestParam(required = false, defaultValue = "0") int page) {
         long startNanos = System.nanoTime();
-        log.info("Received GET {} request eventType={}", ENDPOINT_INGEST, eventType);
+        log.info("Received GET {} request eventType={} period={} since={} view={} page={}",
+                ENDPOINT_INGEST, eventType, period, since, view, page);
 
-        List<TelemetryEvent> events = eventIngestionService.getEvents(eventType);
+        if (view != null) {
+            if (!"dashboard".equals(view)) {
+                throw new IllegalArgumentException("Invalid view '" + view + "'. Allowed value: dashboard");
+            }
+            DashboardResponse dashboard = eventIngestionService.getDashboard(period, since, page);
+            metricsRecorder.recordEndpointOutcome(
+                    ENDPOINT_INGEST, "success", "NONE", System.nanoTime() - startNanos);
+            return ResponseEntity.ok(dashboard);
+        }
+
+        List<TelemetryEvent> events = eventIngestionService.getEvents(eventType, period, since);
         metricsRecorder.recordEndpointOutcome(
                 ENDPOINT_INGEST, "success", "NONE", System.nanoTime() - startNanos);
 

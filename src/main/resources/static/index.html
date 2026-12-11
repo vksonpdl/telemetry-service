@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spec Kit Telemetry Observability</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1 class="brand-title">Spec Kit Telemetry Observability</h1>
+        <span id="status-badge" class="status-badge status-connected" role="status">
+          <span class="status-dot"></span>
+          <span id="status-text">Connected</span>
+        </span>
+      </div>
+      <div class="controls">
+        <label class="control-group" for="period-select">
+          <span class="control-label">Time Period</span>
+          <select id="period-select" class="period-select" aria-label="Time Period">
+            <option value="1h">1 Hour</option>
+            <option value="1d" selected>1 Day</option>
+            <option value="10d">10 Days</option>
+            <option value="30d">30 Days</option>
+          </select>
+        </label>
+        <div class="last-updated" aria-live="polite">
+          <span class="control-label">Last Updated</span>
+          <span id="last-updated-value" class="mono">—</span>
+        </div>
+        <button id="reload-btn" class="btn-primary" type="button">
+          <svg id="reload-icon" class="icon-spin-target" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          <span>Reload</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="error-banner" class="alert-banner hidden" role="alert">
+      <div class="alert-content">
+        <strong>Unable to refresh telemetry:</strong>
+        <span id="error-banner-message">Network error</span>
+      </div>
+      <div class="alert-actions">
+        <button id="retry-btn" class="btn-secondary btn-sm" type="button">Retry</button>
+        <button id="dismiss-banner-btn" class="btn-ghost btn-sm" type="button" aria-label="Dismiss error">✕</button>
+      </div>
+    </div>
+
+    <section class="top-grid" aria-label="Summary Visualizations">
+      <article class="card card-users">
+        <header class="card-header">
+          <div>
+            <h2 class="card-title">Top 5 Active Users</h2>
+            <p class="card-subtitle">Contributors ranked by event volume</p>
+          </div>
+          <span id="users-window-badge" class="pill mono">1d</span>
+        </header>
+        <div id="top-users-body" class="card-body"></div>
+      </article>
+
+      <article class="card card-slowest">
+        <header class="card-header">
+          <div>
+            <h2 class="card-title">Top 5 Slowest Operations</h2>
+            <p class="card-subtitle">Highest execution durations in window</p>
+          </div>
+          <span id="slowest-window-badge" class="pill mono">1d</span>
+        </header>
+        <div id="slowest-body" class="card-body table-scroll"></div>
+      </article>
+    </section>
+
+    <section class="bottom-grid" aria-label="Error Event Log">
+      <article class="card card-errors">
+        <header class="card-header">
+          <div>
+            <h2 class="card-title">Error Event Log</h2>
+            <p class="card-subtitle">Events with severity <span class="badge-error mono">ERROR</span> ordered newest first</p>
+          </div>
+          <span id="errors-total-badge" class="pill mono">0 errors</span>
+        </header>
+        <div id="errors-body" class="card-body table-scroll"></div>
+        <footer id="errors-pagination" class="card-footer pagination-bar">
+          <span id="pagination-info" class="pagination-info mono">Page 1 of 1</span>
+          <div class="pagination-controls">
+            <button id="prev-page-btn" class="btn-secondary btn-sm" type="button" disabled>Previous</button>
+            <button id="next-page-btn" class="btn-secondary btn-sm" type="button" disabled>Next</button>
+          </div>
+        </footer>
+      </article>
+    </section>
+  </main>
+
+  <div id="error-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <h3 id="modal-title" class="card-title">Error Event Details</h3>
+        <button id="close-modal-btn" class="btn-ghost btn-sm" type="button" aria-label="Close modal">✕</button>
+      </header>
+      <div class="modal-body">
+        <dl id="modal-meta" class="meta-grid"></dl>
+        <div class="modal-error-block">
+          <span class="control-label">Error Payload</span>
+          <pre id="modal-error-text" class="error-pre mono"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

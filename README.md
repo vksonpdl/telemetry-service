@@ -8,6 +8,7 @@ Standalone Java 17 / Spring Boot 3 REST microservice for ingesting, querying, an
 
 - [Service Overview](#service-overview)
 - [Technologies Used](#technologies-used)
+- [Telemetry Observability Dashboard (`GET /`)](#telemetry-observability-dashboard-get-)
 - [Functionalities & REST API Reference](#functionalities--rest-api-reference)
   - [Standardized Error Contract](#standardized-error-contract)
   - [1. Ingest Telemetry Event (`POST /api/v1/events`)](#1-ingest-telemetry-event-post-apiv1events)
@@ -45,7 +46,8 @@ telemetry-service/
 │   │   │   ├── service/                   # Ingestion, querying, tracing & metrics
 │   │   │   └── store/                     # Thread-safe in-memory event store
 │   │   └── resources/
-│   │       └── application.yml            # Server, Actuator, OTLP & logging config
+│   │       ├── application.yml            # Server, Actuator, OTLP & logging config
+│   │       └── static/                    # Same-origin Single Page Dashboard (index.html, styles.css, app.js)
 │   └── test/
 │       └── java/com/example/telemetry/    # JUnit 5 unit & integration tests
 ├── specs/                                 # Feature specifications, plans & task lists
@@ -70,6 +72,17 @@ telemetry-service/
 | Metrics Scraping | Micrometer Prometheus Registry | `io.micrometer:micrometer-registry-prometheus` | Exposes Prometheus-formatted metrics |
 | Structured Logging | Logstash Console Format | Spring Boot `logging.structured.format.console: logstash` | JSON console logs with trace/span correlation |
 | Local Trace Collector | Jaeger (Docker Compose) | `jaegertracing/all-in-one:latest` | Optional local OTLP receiver & trace UI |
+
+---
+
+## Telemetry Observability Dashboard (`GET /`)
+
+`telemetry-service` serves a zero-dependency Single Page Application directly from `src/main/resources/static/index.html` at `http://localhost:8080/`:
+
+- **Global Controls**: Sticky header with live connection status badge, rolling time-window selector (`1 Hour`, `1 Day` default, `10 Days`, `30 Days`), `Last Updated` timestamp, and manual `Reload` button.
+- **Top 5 Active Users**: Horizontal bar leaderboard grouped by `metadata.user` (falling back to `"Anonymous / Unknown"` when missing/blank).
+- **Top 5 Slowest Operations**: Table of the 5 highest `durationMs` events in the selected window (`durationMs`, `eventId`, `eventType`, `sourceService`, `metadata.user`, `metadata.runtime`, `metadata.feature`, `metadata.agent`, `metadata.repo`).
+- **Error Event Log**: Paginated (`5` rows/page) table of `ERROR`-severity events ordered newest first, with expandable error detail modal and `Previous`/`Next` controls.
 
 ---
 
@@ -150,10 +163,14 @@ curl -s -X POST http://localhost:8080/api/v1/events \
 
 ### 2. List Telemetry Events (`GET /api/v1/events`)
 
-Returns all persisted telemetry events in chronological order, optionally filtered by exact `eventType`.
+Returns persisted telemetry events in chronological order, or an aggregated dashboard projection when `view=dashboard` is specified.
 
 - **Query Parameters**:
-  - `eventType` (`string`, optional): Exact match filter. Passing a blank string (e.g., `?eventType=`) returns `400 Bad Request` (`VALIDATION_ERROR`).
+  - `eventType` (`string`, optional): Exact match filter (list mode). Passing a blank string returns `400 Bad Request` (`VALIDATION_ERROR`).
+  - `period` (`string`, optional): Rolling lookback window (`1h`, `1d`, `10d`, `30d`). Defaults to `1d` when `view=dashboard` is used without `since`.
+  - `since` (`string`, optional): ISO-8601 UTC lower-bound timestamp (mutually exclusive with `period`).
+  - `view` (`string`, optional): Set to `dashboard` to return `DashboardResponse` (`topUsers`, `slowestEvents`, and 5-item paginated `errors`).
+  - `page` (`integer`, optional, default `0`): 0-based page index for `errors` when `view=dashboard` (must be `>= 0`).
 
 **Example Requests**:
 
@@ -161,8 +178,11 @@ Returns all persisted telemetry events in chronological order, optionally filter
 # List all events
 curl -s http://localhost:8080/api/v1/events
 
-# Filter by exact eventType
-curl -s "http://localhost:8080/api/v1/events?eventType=USER_LOGIN"
+# Filter by exact eventType and rolling period
+curl -s "http://localhost:8080/api/v1/events?eventType=USER_LOGIN&period=1d"
+
+# Fetch aggregated dashboard projection (page 0 of errors)
+curl -s "http://localhost:8080/api/v1/events?view=dashboard&period=1d&page=0"
 ```
 
 **Success Response (`200 OK`)**:

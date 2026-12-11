@@ -1,10 +1,13 @@
 <!--
 Sync Impact Report:
-- Version change: 1.0.0 -> 1.1.0
-- Modified principles: None
+- Version change: 1.1.0 -> 2.0.0
+- Removed requirements:
+  - Mandatory OTLP exporter dependency
+  - OTLP span/metrics export support
+- Modified principles:
+  - Observability remains mandatory, but export is limited to local tracing context and Prometheus metrics
 - Added rules:
-  - Development Workflow & Quality Gates: Mandatory root README.md synchronization gate for changes affecting functionalities, technologies, configuration, or operational setup
-- Removed sections: None
+  - OTLP span export remains unavailable unless the constitution is amended again
 - Follow-up TODOs: None
 -->
 
@@ -24,7 +27,8 @@ All REST API endpoints MUST produce and consume standard JSON (`application/json
 
 ### III. Observability & Telemetry (NON-NEGOTIABLE)
 Observability is mandatory across every endpoint and service operation:
-- The application MUST include Spring Boot Actuator, Micrometer Tracing with the OpenTelemetry bridge, an OTLP exporter, and a Prometheus registry.
+- The application MUST include Spring Boot Actuator, Micrometer Tracing with the OpenTelemetry bridge, and a Prometheus registry.
+- OTLP span export MUST remain unavailable; external tracing backends are out of scope unless the constitution is amended again.
 - Every HTTP request and service operation MUST emit structured logs containing `traceId` and `spanId`.
 - Every REST endpoint MUST record custom latency timers and tagged counters for both success and error outcomes, with error counters tagged by `errorCode`.
 
@@ -43,7 +47,7 @@ Telemetry collection and export failures (such as an unreachable OTLP collector 
 - **Code Generation**: Lombok
 - **Testing Framework**: JUnit 5
 - **API Format**: Standard JSON (`application/json`); standardized error payload with `errorCode` and `errorMessage`
-- **Observability Stack**: Spring Boot Actuator, Micrometer Tracing (OpenTelemetry bridge), OTLP exporter, Prometheus registry
+- **Observability Stack**: Spring Boot Actuator, Micrometer Tracing (OpenTelemetry bridge), Prometheus registry
 
 ## Development Workflow & Quality Gates
 
@@ -63,4 +67,4 @@ This Constitution supersedes all other local coding conventions and informal pra
   - `PATCH`: Clarifications, wording refinements, or non-semantic fixes.
 - **Compliance Review**: All feature specifications, implementation plans, task lists, and pull requests MUST be verified for compliance with these principles before acceptance.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-10
+**Version**: 2.0.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-11

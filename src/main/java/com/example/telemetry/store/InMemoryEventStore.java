@@ -5,6 +5,7 @@ import com.example.telemetry.model.ErrorPageResponse;
 import com.example.telemetry.model.Severity;
 import com.example.telemetry.model.TelemetryEvent;
 import com.example.telemetry.model.TopUserCount;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -25,7 +26,8 @@ import java.util.concurrent.atomic.LongAdder;
  * Thread-safe in-memory store for persisting and aggregating ingested telemetry events.
  */
 @Component
-public class InMemoryEventStore {
+@ConditionalOnProperty(name = "telemetry.store.type", havingValue = "in-memory")
+public class InMemoryEventStore implements EventStore {
 
     public static final String ANONYMOUS_USER = "Anonymous / Unknown";
     public static final int DASHBOARD_TOP_LIMIT = 5;
@@ -67,13 +69,32 @@ public class InMemoryEventStore {
     }
 
     /**
-     * Returns persisted telemetry events optionally filtered by an inclusive lower-bound timestamp and exact eventType.
+     * Returns persisted telemetry events optionally filtered by an inclusive lower-bound timestamp,
+     * exact eventType, and metadata containment key-value pairs.
      */
-    public List<TelemetryEvent> getEventsSince(Instant since, String eventType) {
+    @Override
+    public List<TelemetryEvent> getEventsSince(Instant since, String eventType, Map<String, String> metadataFilter) {
         return events.stream()
                 .filter(event -> since == null || !event.getRecordedAt().isBefore(since))
                 .filter(event -> eventType == null || eventType.equals(event.getEventType()))
+                .filter(event -> matchesMetadata(event.getMetadata(), metadataFilter))
                 .toList();
+    }
+
+    private boolean matchesMetadata(Map<String, Object> metadata, Map<String, String> metadataFilter) {
+        if (metadataFilter == null || metadataFilter.isEmpty()) {
+            return true;
+        }
+        if (metadata == null || metadata.isEmpty()) {
+            return false;
+        }
+        for (Map.Entry<String, String> entry : metadataFilter.entrySet()) {
+            Object actual = metadata.get(entry.getKey());
+            if (actual == null || !entry.getValue().equals(String.valueOf(actual))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

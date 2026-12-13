@@ -6,7 +6,7 @@ import com.example.telemetry.model.EventIngestionRequest;
 import com.example.telemetry.model.EventIngestionResponse;
 import com.example.telemetry.model.EventSummaryResponse;
 import com.example.telemetry.model.TelemetryEvent;
-import com.example.telemetry.store.InMemoryEventStore;
+import com.example.telemetry.store.EventStore;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import lombok.RequiredArgsConstructor;
@@ -41,7 +41,7 @@ public class EventIngestionService {
             "30d", Duration.ofDays(30)
     );
 
-    private final InMemoryEventStore eventStore;
+    private final EventStore eventStore;
     private final TelemetryMetricsRecorder metricsRecorder;
     private final Tracer tracer;
 
@@ -114,15 +114,41 @@ public class EventIngestionService {
      * Returns persisted telemetry events in chronological order, optionally filtered by eventType and time window.
      */
     public List<TelemetryEvent> getEvents(String eventType, String period, String since) {
+        return getEvents(eventType, period, since, null);
+    }
+
+    /**
+     * Returns persisted telemetry events in chronological order, optionally filtered by
+     * eventType, time window, and metadata key=value containment.
+     */
+    public List<TelemetryEvent> getEvents(String eventType, String period, String since, String metadata) {
         if (eventType != null && eventType.isBlank()) {
             throw new IllegalArgumentException("eventType filter must not be blank");
         }
+        Map<String, String> metadataFilter = parseMetadataFilter(metadata);
         Instant cutoff = resolveCutoff(period, since, false);
-        log.info("Fetching persisted telemetry events eventType={} period={} since={}", eventType, period, since);
-        if (cutoff == null) {
+        log.info("Fetching persisted telemetry events eventType={} period={} since={} metadata={}",
+                eventType, period, since, metadata);
+        if (cutoff == null && metadataFilter.isEmpty()) {
             return eventType == null ? eventStore.getAllEvents() : eventStore.getEventsByType(eventType);
         }
-        return eventStore.getEventsSince(cutoff, eventType);
+        return eventStore.getEventsSince(cutoff, eventType, metadataFilter);
+    }
+
+    private Map<String, String> parseMetadataFilter(String metadata) {
+        if (metadata == null) {
+            return Collections.emptyMap();
+        }
+        int separatorIdx = metadata.indexOf('=');
+        if (separatorIdx <= 0 || separatorIdx == metadata.length() - 1) {
+            throw new IllegalArgumentException("Invalid metadata filter. Expected format: key=value");
+        }
+        String key = metadata.substring(0, separatorIdx).trim();
+        String value = metadata.substring(separatorIdx + 1);
+        if (key.isEmpty() || value.isEmpty()) {
+            throw new IllegalArgumentException("Invalid metadata filter. Expected format: key=value");
+        }
+        return Map.of(key, value);
     }
 
     /**

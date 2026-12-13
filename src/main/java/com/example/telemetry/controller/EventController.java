@@ -69,11 +69,12 @@ public class EventController {
             @RequestParam(required = false) String eventType,
             @RequestParam(required = false) String period,
             @RequestParam(required = false) String since,
+            @RequestParam(required = false) String metadata,
             @RequestParam(required = false) String view,
             @RequestParam(required = false, defaultValue = "0") int page) {
         long startNanos = System.nanoTime();
-        log.info("Received GET {} request eventType={} period={} since={} view={} page={}",
-                ENDPOINT_INGEST, eventType, period, since, view, page);
+        log.info("Received GET {} request eventType={} period={} since={} metadata={} view={} page={}",
+                ENDPOINT_INGEST, eventType, period, since, metadata, view, page);
 
         if (view != null) {
             if (!"dashboard".equals(view)) {
@@ -85,7 +86,7 @@ public class EventController {
             return ResponseEntity.ok(dashboard);
         }
 
-        List<TelemetryEvent> events = eventIngestionService.getEvents(eventType, period, since);
+        List<TelemetryEvent> events = eventIngestionService.getEvents(eventType, period, since, metadata);
         metricsRecorder.recordEndpointOutcome(
                 ENDPOINT_INGEST, "success", "NONE", System.nanoTime() - startNanos);
 

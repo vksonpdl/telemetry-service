@@ -6,6 +6,7 @@ import com.example.telemetry.model.EventIngestionRequest;
 import com.example.telemetry.model.EventIngestionResponse;
 import com.example.telemetry.model.Severity;
 import com.example.telemetry.model.TelemetryEvent;
+import com.example.telemetry.store.EventStore;
 import com.example.telemetry.store.InMemoryEventStore;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.tracing.Span;
@@ -28,7 +29,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class EventIngestionServiceTest {
 
-    private InMemoryEventStore eventStore;
+    private EventStore eventStore;
     private SimpleMeterRegistry meterRegistry;
     private TelemetryMetricsRecorder metricsRecorder;
 

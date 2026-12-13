@@ -4,6 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spec Kit Telemetry Observability</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("telemetry-theme");
+        document.documentElement.dataset.theme = saved === "dark" ? "dark" : "light";
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -32,6 +42,12 @@
           <span class="control-label">Last Updated</span>
           <span id="last-updated-value" class="mono">—</span>
         </div>
+        <button id="theme-toggle-btn" class="btn-secondary btn-sm theme-toggle" type="button" aria-pressed="false" aria-label="Switch to dark mode">
+          <svg id="theme-toggle-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <span id="theme-toggle-label">Dark</span>
+        </button>
         <button id="reload-btn" class="btn-primary" type="button">
           <svg id="reload-icon" class="icon-spin-target" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="23 4 23 10 17 10"></polyline>
@@ -60,20 +76,33 @@
       <article class="card card-users">
         <header class="card-header">
           <div>
-            <h2 class="card-title">Top 5 Active Users</h2>
+            <div class="card-title-row">
+              <svg class="section-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+              </svg>
+              <h2 class="card-title">Top 5 Active Users</h2>
+            </div>
             <p class="card-subtitle">Contributors ranked by event volume</p>
           </div>
           <span id="users-window-badge" class="pill mono">1d</span>
         </header>
         <div id="top-users-body" class="card-body"></div>
       </article>
-    </section>
 
-    <section class="bottom-grid" aria-label="Feature Execution Summary">
       <article class="card card-features">
         <header class="card-header">
           <div>
-            <h2 class="card-title">Feature Execution Summary</h2>
+            <div class="card-title-row">
+              <svg class="section-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                <polyline points="2 17 12 22 22 17"></polyline>
+                <polyline points="2 12 12 17 22 12"></polyline>
+              </svg>
+              <h2 class="card-title">Feature Execution Summary</h2>
+            </div>
             <p class="card-subtitle">Spec Kit features grouped by <span class="mono">metadata.feature</span> ordered by last execution</p>
           </div>
           <span id="features-total-badge" class="pill mono">0 features</span>
@@ -93,7 +122,14 @@
       <article class="card card-errors">
         <header class="card-header">
           <div>
-            <h2 class="card-title">Error Event Log</h2>
+            <div class="card-title-row">
+              <svg class="section-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                <line x1="12" y1="9" x2="12" y2="13"></line>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+              </svg>
+              <h2 class="card-title">Error Event Log</h2>
+            </div>
             <p class="card-subtitle">Events with severity <span class="badge-error mono">ERROR</span> ordered newest first</p>
           </div>
           <span id="errors-total-badge" class="pill mono">0 errors</span>

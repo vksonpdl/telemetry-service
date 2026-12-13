@@ -1,7 +1,10 @@
 :root {
+  color-scheme: light;
   --bg: #f8fafc;
   --surface: #ffffff;
   --surface-muted: #f1f5f9;
+  --topbar-bg: rgba(255, 255, 255, 0.94);
+  --table-hover: #f8fafc;
   --border: #e2e8f0;
   --text: #0f172a;
   --text-muted: #64748b;
@@ -10,14 +13,52 @@
   --accent-soft: #eff6ff;
   --success: #16a34a;
   --success-soft: #dcfce7;
+  --success-text: #166534;
   --danger: #dc2626;
   --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-text: #991b1b;
+  --danger-hover-bg: #fee2e2;
   --warn: #d97706;
   --warn-soft: #fffbeb;
+  --code-bg: #0f172a;
+  --code-text: #f8fafc;
+  --modal-backdrop: rgba(15, 23, 42, 0.45);
+  --modal-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.18);
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
   --radius: 10px;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-muted: #1e293b;
+  --topbar-bg: rgba(17, 24, 39, 0.92);
+  --table-hover: #172033;
+  --border: #263244;
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --success: #4ade80;
+  --success-soft: rgba(34, 197, 94, 0.16);
+  --success-text: #86efac;
+  --danger: #f87171;
+  --danger-soft: rgba(239, 68, 68, 0.15);
+  --danger-border: rgba(248, 113, 113, 0.35);
+  --danger-text: #fca5a5;
+  --danger-hover-bg: rgba(239, 68, 68, 0.25);
+  --warn: #fbbf24;
+  --warn-soft: rgba(245, 158, 11, 0.16);
+  --code-bg: #020617;
+  --code-text: #e2e8f0;
+  --modal-backdrop: rgba(2, 6, 23, 0.72);
+  --modal-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 * {
@@ -47,7 +88,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--topbar-bg);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
 }
@@ -230,10 +271,10 @@ button:disabled {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.75rem 1rem;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius);
   background: var(--danger-soft);
-  color: #991b1b;
+  color: var(--danger-text);
   font-size: 0.875rem;
 }
 
@@ -245,7 +286,7 @@ button:disabled {
 
 .top-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 4fr);
   gap: 1.25rem;
 }
 
@@ -271,6 +312,17 @@ button:disabled {
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+.card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.section-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .card-title {
@@ -327,7 +379,7 @@ button:disabled {
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
   background: var(--success-soft);
-  color: #166534;
+  color: var(--success-text);
   font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
@@ -384,6 +436,7 @@ button:disabled {
 
 .user-name {
   font-weight: 500;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -392,6 +445,7 @@ button:disabled {
 .user-count {
   color: var(--text-muted);
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .bar-track {
@@ -446,7 +500,7 @@ tbody tr:last-child td {
 }
 
 tbody tr:hover {
-  background: #f8fafc;
+  background: var(--table-hover);
 }
 
 .cell-id {
@@ -462,10 +516,10 @@ tbody tr:hover {
   white-space: nowrap;
   display: inline-block;
   padding: 0.2rem 0.45rem;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--danger-border);
   border-radius: 5px;
   background: var(--danger-soft);
-  color: #991b1b;
+  color: var(--danger-text);
   font-family: var(--mono);
   font-size: 0.75rem;
   cursor: pointer;
@@ -473,7 +527,7 @@ tbody tr:hover {
 }
 
 .cell-error-btn:hover {
-  background: #fee2e2;
+  background: var(--danger-hover-bg);
 }
 
 /* Empty & Pagination */
@@ -501,7 +555,7 @@ tbody tr:hover {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--modal-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -514,7 +568,7 @@ tbody tr:hover {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.18);
+  box-shadow: var(--modal-shadow);
   overflow: hidden;
 }
 
@@ -557,8 +611,8 @@ tbody tr:hover {
   margin: 0.4rem 0 0;
   padding: 0.85rem;
   border-radius: 8px;
-  background: #0f172a;
-  color: #f8fafc;
+  background: var(--code-bg);
+  color: var(--code-text);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 280px;

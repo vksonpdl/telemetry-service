@@ -7,6 +7,12 @@
     all: "all time",
   };
 
+  const THEME_STORAGE_KEY = "telemetry-theme";
+  const THEME_ICONS = {
+    dark: '<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>',
+    light: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>',
+  };
+
   const state = {
     period: "1d",
     page: 0,
@@ -20,6 +26,9 @@
     statusText: document.getElementById("status-text"),
     periodSelect: document.getElementById("period-select"),
     lastUpdated: document.getElementById("last-updated-value"),
+    themeToggleBtn: document.getElementById("theme-toggle-btn"),
+    themeToggleIcon: document.getElementById("theme-toggle-icon"),
+    themeToggleLabel: document.getElementById("theme-toggle-label"),
     reloadBtn: document.getElementById("reload-btn"),
     reloadIcon: document.getElementById("reload-icon"),
     errorBanner: document.getElementById("error-banner"),
@@ -384,5 +393,43 @@
     }
   });
 
+  function getActiveTheme() {
+    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  }
+
+  function applyTheme(theme) {
+    const resolved = theme === "dark" ? "dark" : "light";
+    const isDark = resolved === "dark";
+    document.documentElement.dataset.theme = resolved;
+    if (el.themeToggleBtn) {
+      el.themeToggleBtn.setAttribute("aria-pressed", String(isDark));
+      el.themeToggleBtn.setAttribute(
+        "aria-label",
+        isDark ? "Switch to light mode" : "Switch to dark mode"
+      );
+    }
+    if (el.themeToggleIcon) {
+      el.themeToggleIcon.innerHTML = isDark ? THEME_ICONS.dark : THEME_ICONS.light;
+    }
+    if (el.themeToggleLabel) {
+      el.themeToggleLabel.textContent = isDark ? "Light" : "Dark";
+    }
+  }
+
+  function persistTheme(theme) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage errors in restricted/private browser contexts
+    }
+  }
+
+  el.themeToggleBtn?.addEventListener("click", () => {
+    const nextTheme = getActiveTheme() === "dark" ? "light" : "dark";
+    applyTheme(nextTheme);
+    persistTheme(nextTheme);
+  });
+
+  applyTheme(getActiveTheme());
   loadDashboard();
 })();

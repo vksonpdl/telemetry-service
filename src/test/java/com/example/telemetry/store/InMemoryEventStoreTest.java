@@ -1,6 +1,7 @@
 package com.example.telemetry.store;
 
 import com.example.telemetry.model.DashboardResponse;
+import com.example.telemetry.model.FeatureExecutionSummary;
 import com.example.telemetry.model.Severity;
 import com.example.telemetry.model.TelemetryEvent;
 import com.example.telemetry.model.TopUserCount;
@@ -181,12 +182,6 @@ class InMemoryEventStoreTest {
                 .extracting(TopUserCount::getUser)
                 .containsExactly("u1", "u2", "Anonymous / Unknown", "u3", "u4");
 
-        assertThat(page0.getSlowestEvents()).hasSize(5);
-        assertThat(page0.getSlowestEvents().get(0).getDurationMs()).isEqualTo(600L);
-        assertThat(page0.getSlowestEvents())
-                .extracting(TelemetryEvent::getEventId)
-                .doesNotContain("old-1");
-
         assertThat(page0.getErrors().getTotalElements()).isEqualTo(12L);
         assertThat(page0.getErrors().getTotalPages()).isEqualTo(3);
         assertThat(page0.getErrors().getSize()).isEqualTo(5);
@@ -220,8 +215,141 @@ class InMemoryEventStoreTest {
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
 
         assertThat(summary.getTopUsers()).hasSize(5);
-        assertThat(summary.getSlowestEvents()).hasSize(5);
         assertThat(summary.getErrors().getTotalElements()).isEqualTo(2500L);
         assertThat(elapsedMs).isLessThan(300L);
+    }
+
+    @Test
+    void allTimeDashboardAndListIncludeEventsOlderThan30Days() {
+        InMemoryEventStore store = new InMemoryEventStore();
+        Instant now = Instant.now();
+
+        store.record(TelemetryEvent.builder()
+                .eventId("ancient-1")
+                .eventType("SPEC_PLAN")
+                .sourceService("speckit-cli")
+                .severity(Severity.ERROR)
+                .durationMs(8000L)
+                .metadata(Map.of("user", "legacy-user"))
+                .traceId("t-ancient")
+                .recordedAt(now.minusSeconds(45L * 86400))
+                .build());
+        store.record(TelemetryEvent.builder()
+                .eventId("recent-1")
+                .eventType("SPEC_RUN")
+                .sourceService("speckit-cli")
+                .severity(Severity.INFO)
+                .durationMs(120L)
+                .metadata(Map.of("user", "active-user"))
+                .traceId("t-recent")
+                .recordedAt(now.minusSeconds(60))
+                .build());
+
+        assertThat(store.getEventsSince(null, null, null))
+                .extracting(TelemetryEvent::getEventId)
+                .containsExactly("ancient-1", "recent-1");
+
+        DashboardResponse allTime = store.getDashboardSummary(null, "all", 0);
+        assertThat(allTime.getSince()).isNull();
+        assertThat(allTime.getTopUsers()).extracting(TopUserCount::getUser)
+                .containsExactlyInAnyOrder("legacy-user", "active-user");
+        assertThat(allTime.getErrors().getTotalElements()).isEqualTo(1L);
+        assertThat(allTime.getErrors().getContent().get(0).getEventId()).isEqualTo("ancient-1");
+    }
+
+    @Test
+    void dashboardSummarizesAndPaginatesFeaturesByLastExecutionDescending() {
+        InMemoryEventStore store = new InMemoryEventStore();
+        Instant now = Instant.now();
+
+        // Feature A: 2 events, latest is SPECKIT_IMPLEMENT + INFO -> Completed, users=[alice, bob], agents=[agy, copilot], duration=300+0=300
+        store.record(TelemetryEvent.builder()
+                .eventId("fa-1")
+                .eventType("SPECKIT_SPECIFY")
+                .sourceService("speckit-cli")
+                .severity(Severity.INFO)
+                .durationMs(300L)
+                .metadata(Map.of("feature", "001-alpha", "user", "bob", "agent", "copilot"))
+                .traceId("t-fa-1")
+                .recordedAt(now.minusSeconds(120))
+                .build());
+        store.record(TelemetryEvent.builder()
+                .eventId("fa-2")
+                .eventType("SPECKIT_IMPLEMENT")
+                .sourceService("speckit-cli")
+                .severity(Severity.INFO)
+                .durationMs(null)
+                .metadata(Map.of("feature", "001-alpha", "user", "alice", "agent", "agy"))
+                .traceId("t-fa-2")
+                .recordedAt(now.minusSeconds(10))
+                .build());
+
+        // Feature B: latest is SPECKIT_IMPLEMENT + ERROR -> In Progress, tie-break check
+        store.record(TelemetryEvent.builder()
+                .eventId("fb-1")
+                .eventType("SPECKIT_IMPLEMENT")
+                .sourceService("speckit-cli")
+                .severity(Severity.ERROR)
+                .durationMs(450L)
+                .metadata(Map.of("feature", "002-beta", "user", "charlie", "agent", "agy"))
+                .traceId("t-fb-1")
+                .recordedAt(now.minusSeconds(20))
+                .build());
+
+        // Feature missing metadata.feature -> grouped into "Unspecified"
+        store.record(TelemetryEvent.builder()
+                .eventId("fu-1")
+                .eventType("SPECKIT_PLAN")
+                .sourceService("speckit-cli")
+                .severity(Severity.INFO)
+                .durationMs(150L)
+                .metadata(Map.of("user", "dana"))
+                .traceId("t-fu-1")
+                .recordedAt(now.minusSeconds(30))
+                .build());
+
+        // 4 more features so total = 7 features -> 2 pages (5 + 2)
+        for (int i = 3; i <= 6; i++) {
+            store.record(TelemetryEvent.builder()
+                    .eventId("fx-" + i)
+                    .eventType("SPECKIT_TASKS")
+                    .sourceService("speckit-cli")
+                    .severity(Severity.INFO)
+                    .durationMs(100L * i)
+                    .metadata(Map.of("feature", "00" + i + "-extra", "user", "user-" + i, "agent", "agy"))
+                    .traceId("t-fx-" + i)
+                    .recordedAt(now.minusSeconds(40L + i))
+                    .build());
+        }
+
+        DashboardResponse page0 = store.getDashboardSummary(now.minusSeconds(3600), "1h", 0, 0);
+        assertThat(page0.getFeatures().getTotalElements()).isEqualTo(7L);
+        assertThat(page0.getFeatures().getTotalPages()).isEqualTo(2);
+        assertThat(page0.getFeatures().getSize()).isEqualTo(5);
+        assertThat(page0.getFeatures().getPage()).isEqualTo(0);
+        assertThat(page0.getFeatures().getContent()).hasSize(5);
+        assertThat(page0.getFeatures().getContent())
+                .extracting(FeatureExecutionSummary::getFeature)
+                .containsExactly("001-alpha", "002-beta", "Unspecified", "003-extra", "004-extra");
+
+        FeatureExecutionSummary alpha = page0.getFeatures().getContent().get(0);
+        assertThat(alpha.getUsers()).containsExactly("alice", "bob");
+        assertThat(alpha.getAgents()).containsExactly("agy", "copilot");
+        assertThat(alpha.getStatus()).isEqualTo("Completed");
+        assertThat(alpha.getTotalDurationMs()).isEqualTo(300L);
+        assertThat(alpha.getCommandCount()).isEqualTo(2L);
+
+        FeatureExecutionSummary beta = page0.getFeatures().getContent().get(1);
+        assertThat(beta.getStatus()).isEqualTo("In Progress");
+
+        FeatureExecutionSummary unspecified = page0.getFeatures().getContent().get(2);
+        assertThat(unspecified.getAgents()).isEmpty();
+        assertThat(unspecified.getStatus()).isEqualTo("In Progress");
+
+        DashboardResponse page1 = store.getDashboardSummary(now.minusSeconds(3600), "1h", 0, 1);
+        assertThat(page1.getFeatures().getPage()).isEqualTo(1);
+        assertThat(page1.getFeatures().getContent())
+                .extracting(FeatureExecutionSummary::getFeature)
+                .containsExactly("005-extra", "006-extra");
     }
 }

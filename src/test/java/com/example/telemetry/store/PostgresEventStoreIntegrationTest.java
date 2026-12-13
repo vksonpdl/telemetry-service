@@ -1,6 +1,7 @@
 package com.example.telemetry.store;
 
 import com.example.telemetry.model.DashboardResponse;
+import com.example.telemetry.model.FeatureExecutionSummary;
 import com.example.telemetry.model.Severity;
 import com.example.telemetry.model.TelemetryEvent;
 import com.example.telemetry.model.TopUserCount;
@@ -184,8 +185,6 @@ class PostgresEventStoreIntegrationTest {
         DashboardResponse page0 = eventStore.getDashboardSummary(now.minus(1, ChronoUnit.DAYS), "1d", 0);
         assertThat(page0.getTopUsers()).extracting(TopUserCount::getUser)
                 .containsExactly("charlie", EventStore.ANONYMOUS_USER, "alice", "bob");
-        assertThat(page0.getSlowestEvents()).extracting(TelemetryEvent::getEventId)
-                .containsExactly("u3", "u4", "err-6", "u5", "err-5");
         assertThat(page0.getErrors().getTotalElements()).isEqualTo(6L);
         assertThat(page0.getErrors().getTotalPages()).isEqualTo(2);
         assertThat(page0.getErrors().getContent()).extracting(TelemetryEvent::getEventId)
@@ -198,6 +197,74 @@ class PostgresEventStoreIntegrationTest {
         DashboardResponse page2 = eventStore.getDashboardSummary(now.minus(1, ChronoUnit.DAYS), "1d", 2);
         assertThat(page2.getErrors().getContent()).isEmpty();
         assertThat(page2.getErrors().getTotalElements()).isEqualTo(6L);
+    }
+
+    @Test
+    void allTimeDashboardAndListIncludeEventsOlderThan30Days() {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant fortyFiveDaysAgo = now.minus(45, ChronoUnit.DAYS);
+
+        eventStore.record(event("ancient-err", "DB_ERR", Severity.ERROR, 9500L,
+                Map.of("user", "ancient-user"), fortyFiveDaysAgo));
+        eventStore.record(event("recent-info", "PING", Severity.INFO, 150L,
+                Map.of("user", "recent-user"), now.minusSeconds(30)));
+
+        assertThat(eventStore.getEventsSince(null, null, null))
+                .extracting(TelemetryEvent::getEventId)
+                .containsExactly("ancient-err", "recent-info");
+
+        DashboardResponse allTime = eventStore.getDashboardSummary(null, "all", 0);
+        assertThat(allTime.getPeriod()).isEqualTo("all");
+        assertThat(allTime.getSince()).isNull();
+        assertThat(allTime.getTopUsers()).extracting(TopUserCount::getUser)
+                .containsExactlyInAnyOrder("ancient-user", "recent-user");
+        assertThat(allTime.getErrors().getTotalElements()).isEqualTo(1L);
+        assertThat(allTime.getErrors().getContent().get(0).getEventId()).isEqualTo("ancient-err");
+    }
+
+    @Test
+    void featureSummaryGroupsAggregatesDerivesStatusAndPaginatesInPostgres() {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+        // Completed feature with 2 users, 2 agents, and one null durationMs
+        eventStore.record(event("pg-f1-1", "SPECKIT_PLAN", Severity.INFO, 250L,
+                Map.of("feature", "feat-one", "user", "bob", "agent", "copilot"), now.minusSeconds(100)));
+        eventStore.record(event("pg-f1-2", "SPECKIT_IMPLEMENT", Severity.INFO, null,
+                Map.of("feature", "feat-one", "user", "alice", "agent", "agy"), now.minusSeconds(5)));
+
+        // Unspecified feature (blank metadata.feature)
+        eventStore.record(event("pg-unspec", "SPECKIT_SPECIFY", Severity.INFO, 80L,
+                Map.of("feature", "  ", "user", "dana"), now.minusSeconds(15)));
+
+        // 4 more features -> 6 total -> 2 pages (5 + 1)
+        for (int i = 2; i <= 5; i++) {
+            eventStore.record(event("pg-f" + i, "SPECKIT_TASKS", Severity.INFO, 100L * i,
+                    Map.of("feature", "feat-" + i, "user", "u" + i, "agent", "agy"), now.minusSeconds(20L + i)));
+        }
+
+        DashboardResponse page0 = eventStore.getDashboardSummary(now.minus(1, ChronoUnit.HOURS), "1h", 0, 0);
+        assertThat(page0.getFeatures().getTotalElements()).isEqualTo(6L);
+        assertThat(page0.getFeatures().getTotalPages()).isEqualTo(2);
+        assertThat(page0.getFeatures().getContent()).hasSize(5);
+        assertThat(page0.getFeatures().getContent())
+                .extracting(FeatureExecutionSummary::getFeature)
+                .containsExactly("feat-one", "Unspecified", "feat-2", "feat-3", "feat-4");
+
+        FeatureExecutionSummary featOne = page0.getFeatures().getContent().get(0);
+        assertThat(featOne.getUsers()).containsExactly("alice", "bob");
+        assertThat(featOne.getAgents()).containsExactly("agy", "copilot");
+        assertThat(featOne.getStatus()).isEqualTo("Completed");
+        assertThat(featOne.getTotalDurationMs()).isEqualTo(250L);
+        assertThat(featOne.getCommandCount()).isEqualTo(2L);
+
+        FeatureExecutionSummary unspecified = page0.getFeatures().getContent().get(1);
+        assertThat(unspecified.getStatus()).isEqualTo("In Progress");
+        assertThat(unspecified.getAgents()).isEmpty();
+
+        DashboardResponse page1 = eventStore.getDashboardSummary(now.minus(1, ChronoUnit.HOURS), "1h", 0, 1);
+        assertThat(page1.getFeatures().getContent())
+                .extracting(FeatureExecutionSummary::getFeature)
+                .containsExactly("feat-5");
     }
 
     private TelemetryEvent event(String id, String type, Severity severity, Long durationMs,

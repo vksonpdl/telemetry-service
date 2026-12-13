@@ -1,6 +1,10 @@
 package com.example.telemetry.controller;
 
 import com.example.telemetry.exception.GlobalExceptionHandler;
+import com.example.telemetry.model.DashboardResponse;
+import com.example.telemetry.model.ErrorPageResponse;
+import com.example.telemetry.model.FeatureExecutionSummary;
+import com.example.telemetry.model.FeatureSummaryPageResponse;
 import com.example.telemetry.model.Severity;
 import com.example.telemetry.model.TelemetryEvent;
 import com.example.telemetry.service.EventIngestionService;
@@ -100,5 +104,61 @@ class EventControllerTest {
         assertThat(meterRegistry.get(TelemetryMetricsRecorder.METRIC_EVENTS_ERRORS)
                 .tag("errorCode", "STORAGE_UNAVAILABLE")
                 .counter().count()).isGreaterThanOrEqualTo(1.0);
+    }
+
+    @Test
+    void getDashboardSupportsFeaturePageAndRejectsNegativeFeaturePage() throws Exception {
+        DashboardResponse response = DashboardResponse.builder()
+                .period("1d")
+                .generatedAt(Instant.parse("2026-12-13T10:00:00Z"))
+                .topUsers(List.of())
+                .errors(ErrorPageResponse.builder()
+                        .content(List.of())
+                        .page(0)
+                        .size(5)
+                        .totalElements(0)
+                        .totalPages(0)
+                        .build())
+                .features(FeatureSummaryPageResponse.builder()
+                        .content(List.of(FeatureExecutionSummary.builder()
+                                .feature("008-dashboard-features-table")
+                                .users(List.of("alice"))
+                                .agents(List.of("agy"))
+                                .status("Completed")
+                                .totalDurationMs(1200L)
+                                .commandCount(3L)
+                                .lastExecution(Instant.parse("2026-12-13T09:55:00Z"))
+                                .build()))
+                        .page(1)
+                        .size(5)
+                        .totalElements(6)
+                        .totalPages(2)
+                        .build())
+                .build();
+
+        when(eventIngestionService.getDashboard("1d", null, 0, 1)).thenReturn(response);
+
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "dashboard")
+                        .param("period", "1d")
+                        .param("featurePage", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slowestEvents").doesNotExist())
+                .andExpect(jsonPath("$.features.page").value(1))
+                .andExpect(jsonPath("$.features.totalElements").value(6))
+                .andExpect(jsonPath("$.features.totalPages").value(2))
+                .andExpect(jsonPath("$.features.content[0].feature").value("008-dashboard-features-table"))
+                .andExpect(jsonPath("$.features.content[0].status").value("Completed"));
+
+        when(eventIngestionService.getDashboard("1d", null, 0, -1))
+                .thenThrow(new IllegalArgumentException("Parameter 'featurePage' must be >= 0"));
+
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "dashboard")
+                        .param("period", "1d")
+                        .param("featurePage", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errorMessage").value("Parameter 'featurePage' must be >= 0"));
     }
 }

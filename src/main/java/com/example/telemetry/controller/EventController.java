@@ -71,16 +71,17 @@ public class EventController {
             @RequestParam(required = false) String since,
             @RequestParam(required = false) String metadata,
             @RequestParam(required = false) String view,
-            @RequestParam(required = false, defaultValue = "0") int page) {
+            @RequestParam(required = false, defaultValue = "0") int page,
+            @RequestParam(required = false, defaultValue = "0") int featurePage) {
         long startNanos = System.nanoTime();
-        log.info("Received GET {} request eventType={} period={} since={} metadata={} view={} page={}",
-                ENDPOINT_INGEST, eventType, period, since, metadata, view, page);
+        log.info("Received GET {} request eventType={} period={} since={} metadata={} view={} page={} featurePage={}",
+                ENDPOINT_INGEST, eventType, period, since, metadata, view, page, featurePage);
 
         if (view != null) {
             if (!"dashboard".equals(view)) {
                 throw new IllegalArgumentException("Invalid view '" + view + "'. Allowed value: dashboard");
             }
-            DashboardResponse dashboard = eventIngestionService.getDashboard(period, since, page);
+            DashboardResponse dashboard = eventIngestionService.getDashboard(period, since, page, featurePage);
             metricsRecorder.recordEndpointOutcome(
                     ENDPOINT_INGEST, "success", "NONE", System.nanoTime() - startNanos);
             return ResponseEntity.ok(dashboard);

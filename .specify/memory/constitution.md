@@ -1,13 +1,8 @@
 <!--
 Sync Impact Report:
-- Version change: 1.1.0 -> 2.0.0
-- Removed requirements:
-  - Mandatory OTLP exporter dependency
-  - OTLP span/metrics export support
-- Modified principles:
-  - Observability remains mandatory, but export is limited to local tracing context and Prometheus metrics
-- Added rules:
-  - OTLP span export remains unavailable unless the constitution is amended again
+- Version change: 2.0.0 -> 2.0.1
+- Modified principles/gates:
+  - Development Workflow & Quality Gates: broadened synchronized documentation requirement from root README.md alone to root README.md and linked docs/*.md guides
 - Follow-up TODOs: None
 -->
 
@@ -53,7 +48,7 @@ Telemetry collection and export failures (such as an unreachable OTLP collector 
 
 - Every new REST endpoint and service operation MUST include JUnit 5 tests verifying functional behavior, standard JSON success/error payloads (`errorCode` and `errorMessage`), structured log correlation (`traceId`, `spanId`), custom latency timers, and tagged success/error counters.
 - Code reviews and quality gates MUST verify that telemetry export failures are isolated and cannot propagate exceptions to API callers.
-- Any change affecting microservice functionalities, REST contracts, technologies or dependencies, configuration, observability signals, or operational setup MUST include a synchronized update to the root `README.md` before the change is accepted; code reviews and quality gates MUST verify this alignment.
+- Any change affecting microservice functionalities, dashboard UI, REST contracts, technologies or dependencies, configuration, observability signals, or operational setup MUST include synchronized updates to the root `README.md` (when high-level summaries, layout, or links change) and all affected linked documentation files under `docs/` before the change is accepted; code reviews and quality gates MUST verify this alignment.
 - All Maven build and test checks MUST pass prior to merging changes.
 
 ## Governance
@@ -67,4 +62,4 @@ This Constitution supersedes all other local coding conventions and informal pra
   - `PATCH`: Clarifications, wording refinements, or non-semantic fixes.
 - **Compliance Review**: All feature specifications, implementation plans, task lists, and pull requests MUST be verified for compliance with these principles before acceptance.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-11
+**Version**: 2.0.1 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-13

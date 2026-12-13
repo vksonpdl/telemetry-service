@@ -25,6 +25,7 @@
             <option value="1d" selected>1 Day</option>
             <option value="10d">10 Days</option>
             <option value="30d">30 Days</option>
+            <option value="all">All Time</option>
           </select>
         </label>
         <div class="last-updated" aria-live="polite">
@@ -66,16 +67,25 @@
         </header>
         <div id="top-users-body" class="card-body"></div>
       </article>
+    </section>
 
-      <article class="card card-slowest">
+    <section class="bottom-grid" aria-label="Feature Execution Summary">
+      <article class="card card-features">
         <header class="card-header">
           <div>
-            <h2 class="card-title">Top 5 Slowest Operations</h2>
-            <p class="card-subtitle">Highest execution durations in window</p>
+            <h2 class="card-title">Feature Execution Summary</h2>
+            <p class="card-subtitle">Spec Kit features grouped by <span class="mono">metadata.feature</span> ordered by last execution</p>
           </div>
-          <span id="slowest-window-badge" class="pill mono">1d</span>
+          <span id="features-total-badge" class="pill mono">0 features</span>
         </header>
-        <div id="slowest-body" class="card-body table-scroll"></div>
+        <div id="features-body" class="card-body table-scroll"></div>
+        <footer id="features-pagination" class="card-footer pagination-bar">
+          <span id="features-pagination-info" class="pagination-info mono">Page 1 of 1</span>
+          <div class="pagination-controls">
+            <button id="features-prev-page-btn" class="btn-secondary btn-sm" type="button" disabled>Previous</button>
+            <button id="features-next-page-btn" class="btn-secondary btn-sm" type="button" disabled>Next</button>
+          </div>
+        </footer>
       </article>
     </section>
 

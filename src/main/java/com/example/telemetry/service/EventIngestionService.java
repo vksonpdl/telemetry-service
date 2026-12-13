@@ -34,6 +34,7 @@ public class EventIngestionService {
     private static final String ACCEPTED_STATUS = "ACCEPTED";
     private static final String FALLBACK_TRACE_ID = "no-trace";
     private static final String DEFAULT_DASHBOARD_PERIOD = "1d";
+    private static final String ALL_TIME_PERIOD = "all";
     private static final Map<String, Duration> PERIOD_DURATIONS = Map.of(
             "1h", Duration.ofHours(1),
             "1d", Duration.ofDays(1),
@@ -155,13 +156,25 @@ public class EventIngestionService {
      * Returns an aggregated dashboard projection for the requested time window and error log page.
      */
     public DashboardResponse getDashboard(String period, String since, int page) {
+        return getDashboard(period, since, page, 0);
+    }
+
+    /**
+     * Returns an aggregated dashboard projection for the requested time window, error log page,
+     * and feature execution summary page.
+     */
+    public DashboardResponse getDashboard(String period, String since, int page, int featurePage) {
         if (page < 0) {
             throw new IllegalArgumentException("Parameter 'page' must be >= 0");
         }
+        if (featurePage < 0) {
+            throw new IllegalArgumentException("Parameter 'featurePage' must be >= 0");
+        }
         Instant cutoff = resolveCutoff(period, since, true);
         String resolvedPeriod = (since != null) ? "custom" : (period != null ? period : DEFAULT_DASHBOARD_PERIOD);
-        log.info("Fetching dashboard telemetry projection period={} since={} page={}", resolvedPeriod, cutoff, page);
-        return eventStore.getDashboardSummary(cutoff, resolvedPeriod, page);
+        log.info("Fetching dashboard telemetry projection period={} since={} page={} featurePage={}",
+                resolvedPeriod, cutoff, page, featurePage);
+        return eventStore.getDashboardSummary(cutoff, resolvedPeriod, page, featurePage);
     }
 
     private Instant resolveCutoff(String period, String since, boolean defaultToOneDay) {
@@ -179,10 +192,13 @@ public class EventIngestionService {
             }
         }
         if (period != null) {
+            if (ALL_TIME_PERIOD.equals(period)) {
+                return null;
+            }
             Duration duration = PERIOD_DURATIONS.get(period);
             if (duration == null) {
                 throw new IllegalArgumentException(
-                        "Invalid period '" + period + "'. Allowed values: 1h, 1d, 10d, 30d");
+                        "Invalid period '" + period + "'. Allowed values: 1h, 1d, 10d, 30d, all");
             }
             return Instant.now().minus(duration);
         }

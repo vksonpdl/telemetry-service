@@ -17,6 +17,6 @@ public class DashboardResponse {
     Instant since;
     Instant generatedAt;
     List<TopUserCount> topUsers;
-    List<TelemetryEvent> slowestEvents;
     ErrorPageResponse errors;
+    FeatureSummaryPageResponse features;
 }

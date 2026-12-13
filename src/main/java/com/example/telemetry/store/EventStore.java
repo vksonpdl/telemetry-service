@@ -15,8 +15,13 @@ import java.util.Optional;
 public interface EventStore {
 
     String ANONYMOUS_USER = "Anonymous / Unknown";
+    String UNSPECIFIED_FEATURE = "Unspecified";
+    String FEATURE_STATUS_COMPLETED = "Completed";
+    String FEATURE_STATUS_IN_PROGRESS = "In Progress";
+    String IMPLEMENT_EVENT_TYPE = "SPECKIT_IMPLEMENT";
     int DASHBOARD_TOP_LIMIT = 5;
     int ERROR_PAGE_SIZE = 5;
+    int FEATURE_PAGE_SIZE = 5;
 
     /**
      * Persists a validated telemetry event atomically.
@@ -47,10 +52,18 @@ public interface EventStore {
     List<TelemetryEvent> getEventsSince(Instant since, String eventType, Map<String, String> metadataFilter);
 
     /**
-     * Computes the aggregated dashboard projection (top 5 users, top 5 slowest operations,
-     * and 5-item paginated error log) within the given time window.
+     * Computes the aggregated dashboard projection (top 5 users, 5-item paginated error log,
+     * and 10-item paginated feature execution summary) within the given time window.
      */
-    DashboardResponse getDashboardSummary(Instant since, String periodLabel, int page);
+    default DashboardResponse getDashboardSummary(Instant since, String periodLabel, int page) {
+        return getDashboardSummary(since, periodLabel, page, 0);
+    }
+
+    /**
+     * Computes the aggregated dashboard projection within the given time window with independent
+     * pagination for errors and feature execution summaries.
+     */
+    DashboardResponse getDashboardSummary(Instant since, String periodLabel, int page, int featurePage);
 
     /**
      * Finds a persisted telemetry event by its unique eventId.

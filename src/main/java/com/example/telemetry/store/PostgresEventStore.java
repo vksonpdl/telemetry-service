@@ -2,6 +2,8 @@ package com.example.telemetry.store;
 
 import com.example.telemetry.model.DashboardResponse;
 import com.example.telemetry.model.ErrorPageResponse;
+import com.example.telemetry.model.FeatureExecutionSummary;
+import com.example.telemetry.model.FeatureSummaryPageResponse;
 import com.example.telemetry.model.Severity;
 import com.example.telemetry.model.TelemetryEvent;
 import com.example.telemetry.model.TopUserCount;
@@ -16,6 +18,9 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -118,7 +123,7 @@ public class PostgresEventStore implements EventStore {
     }
 
     @Override
-    public DashboardResponse getDashboardSummary(Instant since, String periodLabel, int page) {
+    public DashboardResponse getDashboardSummary(Instant since, String periodLabel, int page, int featurePage) {
         MapSqlParameterSource windowParams = new MapSqlParameterSource();
         String sinceClause = "";
         if (since != null) {
@@ -127,16 +132,16 @@ public class PostgresEventStore implements EventStore {
         }
 
         List<TopUserCount> topUsers = queryTopUsers(sinceClause, windowParams);
-        List<TelemetryEvent> slowestEvents = querySlowestEvents(sinceClause, windowParams);
         ErrorPageResponse errorPage = queryErrorPage(sinceClause, windowParams, page);
+        FeatureSummaryPageResponse featureSummaryPage = queryFeatureSummaryPage(sinceClause, windowParams, featurePage);
 
         return DashboardResponse.builder()
                 .period(periodLabel)
                 .since(since)
                 .generatedAt(Instant.now())
                 .topUsers(topUsers)
-                .slowestEvents(slowestEvents)
                 .errors(errorPage)
+                .features(featureSummaryPage)
                 .build();
     }
 
@@ -199,16 +204,6 @@ public class PostgresEventStore implements EventStore {
                 .build());
     }
 
-    private List<TelemetryEvent> querySlowestEvents(String sinceClause, MapSqlParameterSource windowParams) {
-        MapSqlParameterSource params = new MapSqlParameterSource(windowParams.getValues())
-                .addValue("limit", DASHBOARD_TOP_LIMIT);
-        String where = sinceClause.isEmpty()
-                ? " WHERE duration_ms IS NOT NULL"
-                : " WHERE duration_ms IS NOT NULL AND " + sinceClause;
-        String sql = BASE_SELECT + where + " ORDER BY duration_ms DESC, recorded_at DESC LIMIT :limit";
-        return jdbcTemplate.query(sql, params, eventRowMapper);
-    }
-
     private ErrorPageResponse queryErrorPage(String sinceClause, MapSqlParameterSource windowParams, int page) {
         String where = sinceClause.isEmpty()
                 ? " WHERE severity = 'ERROR'"
@@ -239,6 +234,109 @@ public class PostgresEventStore implements EventStore {
                 .totalElements(totalElements)
                 .totalPages(totalPages)
                 .build();
+    }
+
+    private FeatureSummaryPageResponse queryFeatureSummaryPage(
+            String sinceClause, MapSqlParameterSource windowParams, int featurePage) {
+        String where = sinceClause.isEmpty() ? "" : " WHERE " + sinceClause;
+        MapSqlParameterSource countParams = new MapSqlParameterSource(windowParams.getValues())
+                .addValue("unspecifiedFeature", UNSPECIFIED_FEATURE);
+        String countSql = """
+                SELECT COUNT(DISTINCT COALESCE(NULLIF(BTRIM(metadata->>'feature'), ''), :unspecifiedFeature))
+                FROM telemetry_events
+                """ + where;
+        Long totalCount = jdbcTemplate.queryForObject(countSql, countParams, Long.class);
+        long totalElements = totalCount != null ? totalCount : 0L;
+        int totalPages = (int) Math.ceil((double) totalElements / FEATURE_PAGE_SIZE);
+        int offset = featurePage * FEATURE_PAGE_SIZE;
+
+        List<FeatureExecutionSummary> content;
+        if (totalElements == 0 || offset >= totalElements) {
+            content = Collections.emptyList();
+        } else {
+            MapSqlParameterSource pageParams = new MapSqlParameterSource(windowParams.getValues())
+                    .addValue("unspecifiedFeature", UNSPECIFIED_FEATURE)
+                    .addValue("implementEventType", IMPLEMENT_EVENT_TYPE)
+                    .addValue("statusCompleted", FEATURE_STATUS_COMPLETED)
+                    .addValue("statusInProgress", FEATURE_STATUS_IN_PROGRESS)
+                    .addValue("pageSize", FEATURE_PAGE_SIZE)
+                    .addValue("offset", offset);
+            String sql = """
+                    WITH filtered AS (
+                        SELECT COALESCE(NULLIF(BTRIM(metadata->>'feature'), ''), :unspecifiedFeature) AS feature_name,
+                               NULLIF(BTRIM(metadata->>'user'), '') AS user_name,
+                               NULLIF(BTRIM(metadata->>'agent'), '') AS agent_name,
+                               event_type,
+                               severity,
+                               COALESCE(duration_ms, 0) AS duration_ms,
+                               recorded_at
+                        FROM telemetry_events
+                    """ + where + """
+                    ),
+                    grouped AS (
+                        SELECT feature_name,
+                               COALESCE(ARRAY_AGG(DISTINCT user_name ORDER BY user_name) FILTER (WHERE user_name IS NOT NULL), ARRAY[]::text[]) AS users,
+                               COALESCE(ARRAY_AGG(DISTINCT agent_name ORDER BY agent_name) FILTER (WHERE agent_name IS NOT NULL), ARRAY[]::text[]) AS agents,
+                               SUM(duration_ms)::bigint AS total_duration_ms,
+                               COUNT(*)::bigint AS command_count,
+                               MAX(recorded_at) AS last_execution
+                        FROM filtered
+                        GROUP BY feature_name
+                    ),
+                    latest_status AS (
+                        SELECT DISTINCT ON (feature_name)
+                               feature_name,
+                               CASE
+                                   WHEN event_type = :implementEventType AND severity = 'INFO' THEN :statusCompleted
+                                   ELSE :statusInProgress
+                               END AS status
+                        FROM filtered
+                        ORDER BY feature_name,
+                                 recorded_at DESC,
+                                 (event_type = :implementEventType AND severity = 'INFO') DESC
+                    )
+                    SELECT g.feature_name,
+                           g.users,
+                           g.agents,
+                           ls.status,
+                           g.total_duration_ms,
+                           g.command_count,
+                           g.last_execution
+                    FROM grouped g
+                    JOIN latest_status ls ON ls.feature_name = g.feature_name
+                    ORDER BY g.last_execution DESC, g.feature_name ASC
+                    LIMIT :pageSize OFFSET :offset
+                    """;
+            content = jdbcTemplate.query(sql, pageParams, (rs, rowNum) -> FeatureExecutionSummary.builder()
+                    .feature(rs.getString("feature_name"))
+                    .users(extractStringList(rs, "users"))
+                    .agents(extractStringList(rs, "agents"))
+                    .status(rs.getString("status"))
+                    .totalDurationMs(rs.getLong("total_duration_ms"))
+                    .commandCount(rs.getLong("command_count"))
+                    .lastExecution(rs.getTimestamp("last_execution").toInstant())
+                    .build());
+        }
+
+        return FeatureSummaryPageResponse.builder()
+                .content(content)
+                .page(featurePage)
+                .size(FEATURE_PAGE_SIZE)
+                .totalElements(totalElements)
+                .totalPages(totalPages)
+                .build();
+    }
+
+    private List<String> extractStringList(ResultSet rs, String column) throws SQLException {
+        Array sqlArray = rs.getArray(column);
+        if (sqlArray == null) {
+            return Collections.emptyList();
+        }
+        Object raw = sqlArray.getArray();
+        if (raw instanceof String[] strings) {
+            return strings.length == 0 ? Collections.emptyList() : List.of(strings);
+        }
+        return Collections.emptyList();
     }
 
     private String serializeMetadata(Map<String, Object> metadata) {

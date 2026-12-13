@@ -287,12 +287,17 @@ class EventControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.period").value("1d"))
                 .andExpect(jsonPath("$.topUsers.length()").value(3))
-                .andExpect(jsonPath("$.slowestEvents.length()").value(5))
-                .andExpect(jsonPath("$.slowestEvents[0].durationMs").value(700))
+                .andExpect(jsonPath("$.slowestEvents").doesNotExist())
                 .andExpect(jsonPath("$.errors.size").value(5))
                 .andExpect(jsonPath("$.errors.totalElements").value(6))
                 .andExpect(jsonPath("$.errors.totalPages").value(2))
-                .andExpect(jsonPath("$.errors.content.length()").value(5));
+                .andExpect(jsonPath("$.errors.content.length()").value(5))
+                .andExpect(jsonPath("$.features.size").value(5))
+                .andExpect(jsonPath("$.features.totalElements").value(1))
+                .andExpect(jsonPath("$.features.content[0].feature").value("004-telemetry-observability-dashboard"))
+                .andExpect(jsonPath("$.features.content[0].status").value("In Progress"))
+                .andExpect(jsonPath("$.features.content[0].totalDurationMs").value(2800))
+                .andExpect(jsonPath("$.features.content[0].commandCount").value(7));
 
         // Dashboard mode page 1
         mockMvc.perform(get("/api/v1/events")
@@ -303,10 +308,34 @@ class EventControllerIntegrationTest {
                 .andExpect(jsonPath("$.errors.page").value(1))
                 .andExpect(jsonPath("$.errors.content.length()").value(1));
 
+        // Dashboard mode with period=all
+        mockMvc.perform(get("/api/v1/events")
+                        .param("view", "dashboard")
+                        .param("period", "all")
+                        .param("page", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.period").value("all"))
+                .andExpect(jsonPath("$.since").doesNotExist())
+                .andExpect(jsonPath("$.topUsers.length()").value(3))
+                .andExpect(jsonPath("$.slowestEvents").doesNotExist())
+                .andExpect(jsonPath("$.errors.totalElements").value(6));
+
         // Backward-compatible list mode with period filter
         mockMvc.perform(get("/api/v1/events").param("period", "1h"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(7));
+
+        mockMvc.perform(get("/api/v1/events").param("period", "all"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(7));
+
+        // Conflicting period=all and since returns standardized ErrorResponse
+        mockMvc.perform(get("/api/v1/events")
+                        .param("period", "all")
+                        .param("since", "2026-12-01T00:00:00Z"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errorMessage", notNullValue()));
 
         // Invalid query parameters return standardized ErrorResponse
         mockMvc.perform(get("/api/v1/events")
@@ -334,7 +363,9 @@ class EventControllerIntegrationTest {
 
         mockMvc.perform(get("/index.html"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Spec Kit Telemetry Observability")));
+                .andExpect(content().string(containsString("Spec Kit Telemetry Observability")))
+                .andExpect(content().string(containsString("Feature Execution Summary")))
+                .andExpect(content().string(containsString("<option value=\"all\">All Time</option>")));
 
         mockMvc.perform(get("/actuator/prometheus"))
                 .andExpect(status().isOk())

@@ -162,11 +162,19 @@ class EventIngestionServiceTest {
         assertThat(service.getEvents(null, "1h", null)).isEmpty();
         assertThat(service.getEvents(null, "10d", null)).isEmpty();
         assertThat(service.getEvents(null, "30d", null)).isEmpty();
+        assertThat(service.getEvents(null, "all", null)).isEmpty();
+
+        DashboardResponse allTimeDashboard = service.getDashboard("all", null, 0);
+        assertThat(allTimeDashboard.getPeriod()).isEqualTo("all");
+        assertThat(allTimeDashboard.getSince()).isNull();
 
         assertThatThrownBy(() -> service.getDashboard("7d", null, 0))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid period");
         assertThatThrownBy(() -> service.getDashboard("1d", "2026-12-01T00:00:00Z", 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("mutually exclusive");
+        assertThatThrownBy(() -> service.getDashboard("all", "2026-12-01T00:00:00Z", 0))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("mutually exclusive");
         assertThatThrownBy(() -> service.getDashboard(null, "not-a-timestamp", 0))

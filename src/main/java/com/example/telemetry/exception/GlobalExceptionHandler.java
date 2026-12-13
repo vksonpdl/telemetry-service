@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -31,6 +32,7 @@ public class GlobalExceptionHandler {
     private static final String CODE_INVALID_SEVERITY = "INVALID_SEVERITY";
     private static final String CODE_MALFORMED_JSON = "MALFORMED_JSON";
     private static final String CODE_EVENT_NOT_FOUND = "EVENT_NOT_FOUND";
+    private static final String CODE_STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE";
     private static final String CODE_INTERNAL_ERROR = "INTERNAL_ERROR";
     private static final String ENDPOINT_EVENT_BY_ID = "/api/v1/events/{eventId}";
 
@@ -88,6 +90,17 @@ public class GlobalExceptionHandler {
                 CODE_EVENT_NOT_FOUND,
                 ex.getMessage(),
                 ENDPOINT_EVENT_BY_ID);
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ErrorResponse> handleDataAccessException(
+            DataAccessException ex, HttpServletRequest request) {
+        log.error("Database failure processing request {}: {}", request.getRequestURI(), ex.getMessage(), ex);
+        return buildErrorResponse(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                CODE_STORAGE_UNAVAILABLE,
+                "Telemetry storage is temporarily unavailable",
+                request);
     }
 
     @ExceptionHandler(Exception.class)

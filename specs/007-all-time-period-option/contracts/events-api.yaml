@@ -1,0 +1,163 @@
+openapi: 3.0.3
+info:
+  title: Telemetry Service Event Retrieval API (All-Time Period Extension)
+  version: 1.1.0
+  description: >
+    Contract extension for GET /api/v1/events adding the `all` period option
+    to query the complete stored telemetry dataset without a rolling cutoff.
+paths:
+  /api/v1/events:
+    get:
+      summary: Retrieve telemetry events or aggregated dashboard summary
+      operationId: getEvents
+      parameters:
+        - name: view
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [dashboard]
+          description: When set to `dashboard`, returns an aggregated DashboardResponse projection.
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [1h, 1d, 10d, 30d, all]
+          description: >
+            Rolling lookback window (`1h`, `1d`, `10d`, `30d`) or `all` for the complete
+            stored dataset. Defaults to `1d` when `view=dashboard` and both `period` and
+            `since` are omitted. Mutually exclusive with `since`.
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: ISO-8601 lower-bound timestamp. Mutually exclusive with `period`.
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          description: Zero-based page index for dashboard error log pagination (5 items per page).
+        - name: eventType
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Exact eventType filter for standard list retrieval.
+        - name: metadata
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Metadata containment filter in `key=value` format for standard list retrieval.
+      responses:
+        '200':
+          description: >
+            Returns `DashboardResponse` when `view=dashboard` (with `period: "all"` and
+            `since: null` when `period=all`), or an array of `TelemetryEvent` objects
+            for standard list retrieval.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/DashboardResponse'
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/TelemetryEvent'
+        '400':
+          description: Invalid query parameter (e.g., unsupported `period` or conflicting `period=all` and `since`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    DashboardResponse:
+      type: object
+      required: [period, generatedAt, topUsers, slowestEvents, errors]
+      properties:
+        period:
+          type: string
+          example: all
+        since:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        generatedAt:
+          type: string
+          format: date-time
+        topUsers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopUserCount'
+        slowestEvents:
+          type: array
+          items:
+            $ref: '#/components/schemas/TelemetryEvent'
+        errors:
+          $ref: '#/components/schemas/ErrorPageResponse'
+    TopUserCount:
+      type: object
+      required: [user, count]
+      properties:
+        user:
+          type: string
+        count:
+          type: integer
+          format: int64
+    ErrorPageResponse:
+      type: object
+      required: [page, size, totalElements, totalPages, content]
+      properties:
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/TelemetryEvent'
+    TelemetryEvent:
+      type: object
+      required: [eventId, eventType, sourceService, severity, recordedAt]
+      properties:
+        eventId:
+          type: string
+        eventType:
+          type: string
+        sourceService:
+          type: string
+        severity:
+          type: string
+          enum: [INFO, WARN, ERROR]
+        durationMs:
+          type: integer
+          format: int64
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties: true
+        traceId:
+          type: string
+        recordedAt:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      required: [errorCode, errorMessage]
+      properties:
+        errorCode:
+          type: string
+        errorMessage:
+          type: string

@@ -2,339 +2,72 @@
 
 Standalone Java 17 / Spring Boot 3 REST microservice for ingesting, querying, and aggregating application telemetry events with OpenTelemetry distributed tracing, structured JSON logging, and Micrometer/Prometheus metrics.
 
----
-
-## Table of Contents
-
-- [Service Overview](#service-overview)
-- [Technologies Used](#technologies-used)
-- [Telemetry Observability Dashboard (`GET /`)](#telemetry-observability-dashboard-get-)
-- [Functionalities & REST API Reference](#functionalities--rest-api-reference)
-  - [Standardized Error Contract](#standardized-error-contract)
-  - [1. Ingest Telemetry Event (`POST /api/v1/events`)](#1-ingest-telemetry-event-post-apiv1events)
-  - [2. List Telemetry Events (`GET /api/v1/events`)](#2-list-telemetry-events-get-apiv1events)
-  - [3. Get Telemetry Event by ID (`GET /api/v1/events/{eventId}`)](#3-get-telemetry-event-by-id-get-apiv1eventseventid)
-  - [4. Get Aggregated Event Summary (`GET /api/v1/events/summary`)](#4-get-aggregated-event-summary-get-apiv1eventssummary)
-- [Observability & Resilience](#observability--resilience)
-- [Getting Started, Configuration & Testing](#getting-started-configuration--testing)
-- [Documentation Maintenance](#documentation-maintenance)
-
----
-
 ## Service Overview
 
-`telemetry-service` (`com.example:telemetry-service:1.0.0-SNAPSHOT`) provides a lightweight, observable HTTP JSON API for recording and inspecting application events across distributed systems.
+`telemetry-service` (`com.example:telemetry-service:1.0.0-SNAPSHOT`) provides an observable HTTP JSON API and a same-origin Single Page Dashboard (`GET /`) for recording and inspecting application telemetry events.
 
-- **In-Memory Storage**: Events are stored in a thread-safe in-memory store (`InMemoryEventStore` backed by `ConcurrentLinkedDeque`, `ConcurrentHashMap`, and `LongAdder`), preserving chronological order and providing fast point-in-time aggregations. Data is not persisted across service restarts.
-- **Non-Blocking Observability**: Every request is instrumented with local tracing context, structured JSON logs, and Micrometer metrics. OTLP span export is not supported.
+- **PostgreSQL Storage (`JSONB` + Indexes)**: Persists events in PostgreSQL (`PostgresEventStore` via Spring JDBC + Flyway migrations) with an opt-in `InMemoryEventStore` (`TELEMETRY_STORE_TYPE=in-memory`).
+- **Non-Blocking Observability**: Emits local tracing context (`traceId`, `spanId`), structured `logstash` JSON logs, and Micrometer/Prometheus metrics; OTLP span export is not supported.
 
 ### Repository Layout
 
 ```text
 telemetry-service/
-├── README.md                              # Root service documentation (this file)
+├── README.md                              # High-level overview & documentation index
+├── docs/                                  # Detailed topic documentation
+│   ├── dashboard.md                       # Telemetry Observability Dashboard (GET /)
+│   ├── api-reference.md                   # REST API & standardized error contract
+│   ├── observability.md                   # Actuator, tracing, logging, metrics & isolation
+│   └── setup-and-testing.md               # Prerequisites, env vars, local run & tests
 ├── pom.xml                                # Maven build & dependency configuration
-├── src/
-│   ├── main/
-│   │   ├── java/com/example/telemetry/
-│   │   │   ├── TelemetryServiceApplication.java
-│   │   │   ├── config/                    # Observability & common meter tags
-│   │   │   ├── controller/                # REST endpoints (/api/v1/events)
-│   │   │   ├── exception/                 # Global JSON error handling
-│   │   │   ├── model/                     # Request/response DTOs & domain types
-│   │   │   ├── service/                   # Ingestion, querying, tracing & metrics
-│   │   │   └── store/                     # Thread-safe in-memory event store
-│   │   └── resources/
-│   │       ├── application.yml            # Server, Actuator, tracing & logging config
-│   │       └── static/                    # Same-origin Single Page Dashboard (index.html, styles.css, app.js)
-│   └── test/
-│       └── java/com/example/telemetry/    # JUnit 5 unit & integration tests
+├── src/main/java/com/example/telemetry/   # Controllers, services, models, stores, config
+├── src/main/resources/                    # application.yml, Flyway migrations, static SPA
+├── src/test/java/com/example/telemetry/   # JUnit 5 unit & integration tests
 ├── specs/                                 # Feature specifications, plans & task lists
 └── .specify/                              # Project constitution & Spec Kit metadata
 ```
 
----
-
 ## Technologies Used
 
-| Category | Technology | Version / Artifact | Role |
-|---|---|---|---|
-| Language & Runtime | Java (LTS) | `17` | Core application runtime |
-| Application Framework | Spring Boot | `3.4.5` (`spring-boot-starter-parent`) | REST web layer, validation, DI, configuration |
-| Web & Validation | Spring Web & Jakarta Validation | `spring-boot-starter-web`, `spring-boot-starter-validation` | JSON REST endpoints and DTO bean validation |
-| Build & Packaging | Apache Maven | `pom.xml` (`spring-boot-maven-plugin`) | Dependency management, build, test execution |
-| Boilerplate Reduction | Lombok | `org.projectlombok:lombok` | Builders, getters/setters, constructors, `@Slf4j` |
-| Testing | JUnit 5 & Spring Boot Test | `spring-boot-starter-test` | Unit and integration testing |
-| Health & Metrics Endpoints | Spring Boot Actuator | `spring-boot-starter-actuator` | Exposes `/actuator/health`, `/metrics`, `/prometheus` |
-| Distributed Tracing | Micrometer Tracing (OTel) | `io.micrometer:micrometer-tracing-bridge-otel` | Trace/span context propagation (`traceId`, `spanId`) |
-| Metrics Scraping | Micrometer Prometheus Registry | `io.micrometer:micrometer-registry-prometheus` | Exposes Prometheus-formatted metrics |
-| Structured Logging | Logstash Console Format | Spring Boot `logging.structured.format.console: logstash` | JSON console logs with trace/span correlation |
-
----
-
-## Telemetry Observability Dashboard (`GET /`)
-
-`telemetry-service` serves a zero-dependency Single Page Application directly from `src/main/resources/static/index.html` at `http://localhost:8080/`:
-
-- **Global Controls**: Sticky header with live connection status badge, rolling time-window selector (`1 Hour`, `1 Day` default, `10 Days`, `30 Days`), `Last Updated` timestamp, and manual `Reload` button.
-- **Top 5 Active Users**: Horizontal bar leaderboard grouped by `metadata.user` (falling back to `"Anonymous / Unknown"` when missing/blank).
-- **Top 5 Slowest Operations**: Table of the 5 highest `durationMs` events in the selected window (`durationMs`, `eventId`, `eventType`, `sourceService`, `metadata.user`, `metadata.runtime`, `metadata.feature`, `metadata.agent`, `metadata.repo`).
-- **Error Event Log**: Paginated (`5` rows/page) table of `ERROR`-severity events ordered newest first, with expandable error detail modal and `Previous`/`Next` controls.
-
----
-
-## Functionalities & REST API Reference
-
-All endpoints consume and produce `application/json`.
-
-### Standardized Error Contract
-
-All error responses return a uniform JSON payload (`ErrorResponse`):
-
-```json
-{
-  "errorCode": "VALIDATION_ERROR",
-  "errorMessage": "eventType is required and must not be blank"
-}
-```
-
-| `errorCode` | HTTP Status | Trigger |
+| Category | Technology | Role |
 |---|---|---|
-| `VALIDATION_ERROR` | `400 Bad Request` | Missing/blank required fields, negative `durationMs`, or blank `eventType` query param |
-| `INVALID_SEVERITY` | `400 Bad Request` | `severity` value is not one of `INFO`, `WARN`, `ERROR` |
-| `MALFORMED_JSON` | `400 Bad Request` | Unparseable or structurally invalid JSON body |
-| `EVENT_NOT_FOUND` | `404 Not Found` | No event exists for the requested `eventId` |
-| `INTERNAL_ERROR` | `500 Internal Server Error` | Unexpected unhandled server error |
+| Runtime & Framework | Java 17 (LTS), Spring Boot `3.4.5` | REST API, validation, DI, configuration |
+| Build & Codegen | Apache Maven, Lombok | Build, test execution, boilerplate reduction |
+| Persistence | PostgreSQL, Spring JDBC, Flyway | `JSONB` event storage, B-tree/`GIN` indexes, migrations |
+| Observability | Spring Boot Actuator, Micrometer Tracing (OTel), Prometheus, Logstash JSON | Health/metrics endpoints, trace correlation, structured logs |
+| Testing | JUnit 5, Spring Boot Test, Testcontainers | Unit tests and PostgreSQL integration tests |
 
----
+## Documentation Index
 
-### 1. Ingest Telemetry Event (`POST /api/v1/events`)
+| Guide | Contents |
+|---|---|
+| [Telemetry Observability Dashboard](docs/dashboard.md) | Dashboard UI (`GET /`), global controls, Top 5 Active Users, Feature Execution Summary, Error Event Log |
+| [REST API Reference](docs/api-reference.md) | Standardized error contract, `POST /api/v1/events`, `GET /api/v1/events` (list & dashboard), `GET /api/v1/events/{eventId}`, `GET /api/v1/events/summary` |
+| [Observability & Resilience](docs/observability.md) | Actuator endpoints, OpenTelemetry tracing, structured JSON logging, custom Micrometer metrics, resilient isolation |
+| [Getting Started, Configuration & Testing](docs/setup-and-testing.md) | Prerequisites, environment variables, local Docker/service startup, and Maven test execution |
 
-Validates and records an application telemetry event, attaches the active `traceId`, updates in-memory aggregations, and records custom spans and metrics.
-
-- **Request Body** (`EventIngestionRequest`):
-  - `eventType` (`string`, required, non-blank)
-  - `sourceService` (`string`, required, non-blank)
-  - `severity` (`string`, required, allowed values: `INFO`, `WARN`, `ERROR`)
-  - `durationMs` (`number`, optional, must be `>= 0`)
-  - `metadata` (`object`, optional, arbitrary key-value map)
-
-**Example Request**:
+## Quick Start
 
 ```bash
-curl -s -X POST http://localhost:8080/api/v1/events \
-  -H "Content-Type: application/json" \
-  -d '{
-    "eventType": "USER_LOGIN",
-    "sourceService": "auth-service",
-    "severity": "INFO",
-    "durationMs": 42,
-    "metadata": {
-      "region": "us-east-1",
-      "method": "oauth2"
-    }
-  }'
-```
+# Run the service locally (requires PostgreSQL or TELEMETRY_STORE_TYPE=in-memory)
+mvn spring-boot:run
 
-**Success Response (`202 Accepted`)**:
-
-```json
-{
-  "eventId": "d290f1ee-6c54-4b01-90e6-d701748f0851",
-  "traceId": "67a9f2c8b1e4d3a09876543210fedcba",
-  "status": "ACCEPTED",
-  "recordedAt": "2026-12-10T10:30:00.123456Z"
-}
-```
-
-**Validation Error Response (`400 Bad Request`)**:
-
-```json
-{
-  "errorCode": "INVALID_SEVERITY",
-  "errorMessage": "Invalid severity value. Allowed values: INFO, WARN, ERROR"
-}
-```
-
----
-
-### 2. List Telemetry Events (`GET /api/v1/events`)
-
-Returns persisted telemetry events in chronological order, or an aggregated dashboard projection when `view=dashboard` is specified.
-
-- **Query Parameters**:
-  - `eventType` (`string`, optional): Exact match filter (list mode). Passing a blank string returns `400 Bad Request` (`VALIDATION_ERROR`).
-  - `period` (`string`, optional): Rolling lookback window (`1h`, `1d`, `10d`, `30d`). Defaults to `1d` when `view=dashboard` is used without `since`.
-  - `since` (`string`, optional): ISO-8601 UTC lower-bound timestamp (mutually exclusive with `period`).
-  - `view` (`string`, optional): Set to `dashboard` to return `DashboardResponse` (`topUsers`, `slowestEvents`, and 5-item paginated `errors`).
-  - `page` (`integer`, optional, default `0`): 0-based page index for `errors` when `view=dashboard` (must be `>= 0`).
-
-**Example Requests**:
-
-```bash
-# List all events
-curl -s http://localhost:8080/api/v1/events
-
-# Filter by exact eventType and rolling period
-curl -s "http://localhost:8080/api/v1/events?eventType=USER_LOGIN&period=1d"
-
-# Fetch aggregated dashboard projection (page 0 of errors)
-curl -s "http://localhost:8080/api/v1/events?view=dashboard&period=1d&page=0"
-```
-
-**Success Response (`200 OK`)**:
-
-```json
-[
-  {
-    "eventId": "d290f1ee-6c54-4b01-90e6-d701748f0851",
-    "eventType": "USER_LOGIN",
-    "sourceService": "auth-service",
-    "severity": "INFO",
-    "durationMs": 42,
-    "metadata": {
-      "region": "us-east-1",
-      "method": "oauth2"
-    },
-    "traceId": "67a9f2c8b1e4d3a09876543210fedcba",
-    "recordedAt": "2026-12-10T10:30:00.123456Z"
-  }
-]
-```
-
----
-
-### 3. Get Telemetry Event by ID (`GET /api/v1/events/{eventId}`)
-
-Retrieves a single persisted telemetry event by its unique `eventId`.
-
-**Example Request**:
-
-```bash
-curl -s http://localhost:8080/api/v1/events/d290f1ee-6c54-4b01-90e6-d701748f0851
-```
-
-**Success Response (`200 OK`)**:
-
-```json
-{
-  "eventId": "d290f1ee-6c54-4b01-90e6-d701748f0851",
-  "eventType": "USER_LOGIN",
-  "sourceService": "auth-service",
-  "severity": "INFO",
-  "durationMs": 42,
-  "metadata": {
-    "region": "us-east-1",
-    "method": "oauth2"
-  },
-  "traceId": "67a9f2c8b1e4d3a09876543210fedcba",
-  "recordedAt": "2026-12-10T10:30:00.123456Z"
-}
-```
-
-**Not Found Response (`404 Not Found`)**:
-
-```json
-{
-  "errorCode": "EVENT_NOT_FOUND",
-  "errorMessage": "Event not found for id: d290f1ee-6c54-4b01-90e6-d701748f0851"
-}
-```
-
----
-
-### 4. Get Aggregated Event Summary (`GET /api/v1/events/summary`)
-
-Returns a point-in-time snapshot of total ingested events and counts grouped by `eventType` and `severity`.
-
-**Example Request**:
-
-```bash
-curl -s http://localhost:8080/api/v1/events/summary
-```
-
-**Success Response (`200 OK`)**:
-
-```json
-{
-  "totalEvents": 3,
-  "byEventType": {
-    "USER_LOGIN": {
-      "INFO": 2,
-      "WARN": 1
-    }
-  }
-}
-```
-
----
-
-## Observability & Resilience
-
-- **Actuator Endpoints**:
-  - `GET /actuator/health` — Service health check (`show-details: always`)
-  - `GET /actuator/metrics` — Micrometer metric catalog and values
-  - `GET /actuator/prometheus` — Prometheus scrape endpoint
-- **Distributed Tracing**:
-  - Uses Micrometer Tracing with the OpenTelemetry bridge.
-  - Event ingestion creates a custom span `telemetry.event.ingest` tagged with `telemetry.event.type`, `telemetry.source.service`, and `telemetry.severity`.
-- **Structured JSON Logging**:
-  - Console logs use the `logstash` structured JSON format and automatically include `traceId` and `spanId` for log-to-trace correlation.
-- **Custom Micrometer Metrics** (tagged globally with `service=telemetry-service`):
-  - `telemetry_events_ingested_total` — Counter tagged by `eventType`, `sourceService`, `severity`
-  - `telemetry_events_errors_total` — Counter tagged by `errorCode`
-  - `telemetry_event_processing_duration` — Timer for event ingestion processing duration
-  - `telemetry_api_request_duration` — Timer tagged by `endpoint` and `outcome`
-  - `telemetry_api_requests_total` — Counter tagged by `endpoint`, `outcome`, and `errorCode`
-- **Resilient Telemetry Isolation**:
-  - Custom span lifecycle operations and metric recording in `EventIngestionService` and `TelemetryMetricsRecorder` catch and log runtime errors without propagating exceptions.
-  - OTLP span and metrics export is intentionally unavailable; legacy OTLP environment variables do not enable it.
-
----
-
-## Getting Started, Configuration & Testing
-
-### Prerequisites
-
-- **Java**: JDK 17+
-- **Maven**: Apache Maven 3.9+
-- **Docker & Docker Compose** *(optional)*: Docker is not required to run or validate the service.
-
-### Configuration (Environment Variables)
-
-All defaults are defined in [src/main/resources/application.yml](src/main/resources/application.yml):
-
-| Environment Variable | Default | Description |
-|---|---|---|
-| `SERVER_PORT` | `8080` | HTTP server port |
-| `TRACING_SAMPLING_PROBABILITY` | `1.0` | Trace sampling probability (`0.0`–`1.0`) |
-| OTLP exporter settings | Unsupported | OTLP span or metrics export is not installed or enabled; legacy values are ignored |
-
-### Run Locally
-
-1. **Start the service** (no OTLP collector is required):
-
-   ```bash
-   mvn spring-boot:run
-   ```
-
-### Run Automated Tests
-
-Execute the full JUnit 5 unit and integration test suite:
-
-```bash
+# Run the full JUnit 5 unit and integration test suite
 mvn test
 ```
 
----
+See [Getting Started, Configuration & Testing](docs/setup-and-testing.md) for PostgreSQL setup and environment variables.
 
 ## Documentation Maintenance
 
-Per the project's [Constitution](.specify/memory/constitution.md) (`Development Workflow & Quality Gates`), **this `README.md` must be updated alongside any future change** before the change is considered complete whenever it affects:
+Per the project's [Constitution](.specify/memory/constitution.md) (`Development Workflow & Quality Gates`), **both `README.md` and the relevant `docs/*.md` guide(s) MUST be updated together** before any change is accepted whenever it affects external behavior, contracts, technologies, configuration, observability, or operational setup:
 
-- REST endpoints, request/response schemas, validation rules, or error codes
-- Technologies, framework versions, build/test tools, or runtime dependencies
-- Configuration properties, environment variables, ports, or local run/test commands
-- Observability signals (custom metrics, spans, structured logging, or Actuator endpoints)
+| Change Area | Files to Update |
+|---|---|
+| Service overview, repository layout, or technology stack | `README.md` |
+| Dashboard UI widgets, controls, or pagination | [docs/dashboard.md](docs/dashboard.md) (and `README.md` if high-level summary changes) |
+| REST endpoints, parameters, payloads, or error codes | [docs/api-reference.md](docs/api-reference.md) (and `README.md` if endpoint list/summary changes) |
+| Actuator, tracing, logging, or Micrometer metrics | [docs/observability.md](docs/observability.md) (and `README.md` if stack/summary changes) |
+| Prerequisites, environment variables, run, or test commands | [docs/setup-and-testing.md](docs/setup-and-testing.md) (and `README.md` if quick-start changes) |
 
-Purely internal refactorings with no impact on external behavior, technologies, configuration, or operational procedures do not require a `README.md` update.
+Purely internal refactorings with no impact on external behavior, technologies, configuration, or operational procedures do not require documentation updates.

@@ -22,6 +22,10 @@ All defaults are defined in [src/main/resources/application.yml](../src/main/res
 | `SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT` | `2000` | HikariCP connection timeout (ms) |
 | `SPRING_FLYWAY_ENABLED` | `true` | Enable/disable Flyway startup migrations |
 | `TRACING_SAMPLING_PROBABILITY` | `1.0` | Trace sampling probability (`0.0`–`1.0`) |
+| `TELEMETRY_ASYNC_CORE_POOL_SIZE` | `4` | Core threads for background event ingestion |
+| `TELEMETRY_ASYNC_MAX_POOL_SIZE` | `16` | Max threads for background event ingestion |
+| `TELEMETRY_ASYNC_QUEUE_CAPACITY` | `1000` | Bounded queue capacity before returning `503 QUEUE_FULL` |
+| `TELEMETRY_ASYNC_AWAIT_TERMINATION_SECONDS` | `10` | Graceful shutdown drain timeout (seconds) |
 | OTLP exporter settings | Unsupported | OTLP span or metrics export is not installed or enabled; legacy values are ignored |
 
 ## Run Locally

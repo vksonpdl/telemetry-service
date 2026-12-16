@@ -1,6 +1,8 @@
 package com.example.telemetry.service;
 
+import com.example.telemetry.config.AsyncConfig;
 import com.example.telemetry.exception.EventNotFoundException;
+import com.example.telemetry.exception.IngestionQueueFullException;
 import com.example.telemetry.model.DashboardResponse;
 import com.example.telemetry.model.EventIngestionRequest;
 import com.example.telemetry.model.EventIngestionResponse;
@@ -9,29 +11,32 @@ import com.example.telemetry.model.TelemetryEvent;
 import com.example.telemetry.store.EventStore;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * Core service that processes incoming telemetry events inside a custom OpenTelemetry span
- * and updates thread-safe in-memory aggregations and Micrometer metrics.
+ * Core service that validates and accepts incoming telemetry events synchronously,
+ * then persists them asynchronously inside a custom OpenTelemetry span while updating Micrometer metrics.
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class EventIngestionService {
 
     private static final String SPAN_NAME = "telemetry.event.ingest";
     private static final String ACCEPTED_STATUS = "ACCEPTED";
+    private static final String ASYNC_INGESTION_ERROR = "ASYNC_INGESTION_ERROR";
     private static final String FALLBACK_TRACE_ID = "no-trace";
     private static final String DEFAULT_DASHBOARD_PERIOD = "1d";
     private static final String ALL_TIME_PERIOD = "all";
@@ -45,33 +50,61 @@ public class EventIngestionService {
     private final EventStore eventStore;
     private final TelemetryMetricsRecorder metricsRecorder;
     private final Tracer tracer;
+    private final TaskExecutor eventIngestionExecutor;
+
+    public EventIngestionService(
+            EventStore eventStore,
+            TelemetryMetricsRecorder metricsRecorder,
+            Tracer tracer,
+            @Qualifier(AsyncConfig.EVENT_INGESTION_EXECUTOR) TaskExecutor eventIngestionExecutor) {
+        this.eventStore = eventStore;
+        this.metricsRecorder = metricsRecorder;
+        this.tracer = tracer;
+        this.eventIngestionExecutor = eventIngestionExecutor;
+    }
 
     /**
-     * Validates, traces, stores, and records metrics for an incoming event.
+     * Builds the immutable event synchronously, schedules background persistence,
+     * and returns an immediate acceptance acknowledgement.
      */
     public EventIngestionResponse ingest(EventIngestionRequest request) {
+        String traceId = resolveTraceId(null);
+        String eventId = UUID.randomUUID().toString();
+        Instant recordedAt = Instant.now();
+
+        Map<String, Object> safeMetadata = request.getMetadata() != null
+                ? Collections.unmodifiableMap(new LinkedHashMap<>(request.getMetadata()))
+                : Collections.emptyMap();
+
+        TelemetryEvent event = TelemetryEvent.builder()
+                .eventId(eventId)
+                .eventType(request.getEventType())
+                .sourceService(request.getSourceService())
+                .severity(request.getSeverity())
+                .durationMs(request.getDurationMs())
+                .metadata(safeMetadata)
+                .traceId(traceId)
+                .recordedAt(recordedAt)
+                .build();
+
+        try {
+            eventIngestionExecutor.execute(() -> persistEventInBackground(event));
+        } catch (TaskRejectedException ex) {
+            throw new IngestionQueueFullException("Event ingestion queue is full; please retry later", ex);
+        }
+
+        return EventIngestionResponse.builder()
+                .eventId(eventId)
+                .traceId(traceId)
+                .status(ACCEPTED_STATUS)
+                .recordedAt(recordedAt)
+                .build();
+    }
+
+    private void persistEventInBackground(TelemetryEvent event) {
         long startNanos = System.nanoTime();
-        Span customSpan = startCustomSpan(request);
+        Span customSpan = startCustomSpan(event);
         try (Tracer.SpanInScope ignored = openSpanScope(customSpan)) {
-            String traceId = resolveTraceId(customSpan);
-            String eventId = UUID.randomUUID().toString();
-            Instant recordedAt = Instant.now();
-
-            Map<String, Object> safeMetadata = request.getMetadata() != null
-                    ? Collections.unmodifiableMap(request.getMetadata())
-                    : Collections.emptyMap();
-
-            TelemetryEvent event = TelemetryEvent.builder()
-                    .eventId(eventId)
-                    .eventType(request.getEventType())
-                    .sourceService(request.getSourceService())
-                    .severity(request.getSeverity())
-                    .durationMs(request.getDurationMs())
-                    .metadata(safeMetadata)
-                    .traceId(traceId)
-                    .recordedAt(recordedAt)
-                    .build();
-
             eventStore.record(event);
             metricsRecorder.recordEventIngested(
                     event.getEventType(),
@@ -79,14 +112,11 @@ public class EventIngestionService {
                     event.getSeverity());
 
             log.info("Ingested telemetry event eventId={} eventType={} sourceService={} severity={}",
-                    eventId, event.getEventType(), event.getSourceService(), event.getSeverity());
-
-            return EventIngestionResponse.builder()
-                    .eventId(eventId)
-                    .traceId(traceId)
-                    .status(ACCEPTED_STATUS)
-                    .recordedAt(recordedAt)
-                    .build();
+                    event.getEventId(), event.getEventType(), event.getSourceService(), event.getSeverity());
+        } catch (RuntimeException ex) {
+            log.error("Background ingestion failed for eventId={} eventType={} sourceService={}: {}",
+                    event.getEventId(), event.getEventType(), event.getSourceService(), ex.getMessage(), ex);
+            metricsRecorder.recordError(ASYNC_INGESTION_ERROR);
         } finally {
             endCustomSpan(customSpan);
             metricsRecorder.recordProcessingDuration(System.nanoTime() - startNanos);
@@ -217,12 +247,12 @@ public class EventIngestionService {
                 .orElseThrow(() -> new EventNotFoundException(eventId));
     }
 
-    private Span startCustomSpan(EventIngestionRequest request) {
+    private Span startCustomSpan(TelemetryEvent event) {
         try {
             Span span = tracer.nextSpan().name(SPAN_NAME);
-            span.tag("telemetry.event.type", request.getEventType());
-            span.tag("telemetry.source.service", request.getSourceService());
-            span.tag("telemetry.severity", request.getSeverity().name());
+            span.tag("telemetry.event.type", event.getEventType());
+            span.tag("telemetry.source.service", event.getSourceService());
+            span.tag("telemetry.severity", event.getSeverity().name());
             return span.start();
         } catch (RuntimeException ex) {
             log.warn("Failed to start custom telemetry span: {}", ex.getMessage());

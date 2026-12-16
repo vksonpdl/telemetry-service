@@ -1,5 +1,6 @@
 package com.example.telemetry.controller;
 
+import com.example.telemetry.store.EventStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -13,6 +14,9 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.Duration;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -38,6 +42,17 @@ class EventControllerIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private EventStore eventStore;
+
+    private void awaitEventCount(long expected) throws InterruptedException {
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(3));
+        while (eventStore.getTotalEvents() < expected && Instant.now().isBefore(deadline)) {
+            Thread.sleep(20);
+        }
+        assertThat(eventStore.getTotalEvents()).isEqualTo(expected);
+    }
+
     @Test
     void postValidEventReturns202AndUpdatesSummaryAndMetrics(CapturedOutput output) throws Exception {
         String payload = """
@@ -59,6 +74,8 @@ class EventControllerIntegrationTest {
                 .andExpect(jsonPath("$.traceId", notNullValue()))
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.recordedAt", notNullValue()));
+
+        awaitEventCount(1);
 
         mockMvc.perform(get("/api/v1/events/summary"))
                 .andExpect(status().isOk())
@@ -164,6 +181,8 @@ class EventControllerIntegrationTest {
                 .andExpect(content().string(containsString("errorCode=\"INVALID_SEVERITY\"")))
                 .andExpect(content().string(containsString("errorCode=\"MALFORMED_JSON\"")))
                 .andExpect(content().string(containsString("errorCode=\"VALIDATION_ERROR\"")));
+
+        assertThat(eventStore.getTotalEvents()).isZero();
     }
 
     @Test
@@ -208,6 +227,8 @@ class EventControllerIntegrationTest {
                 .andExpect(status().isAccepted())
                 .andReturn().getResponse().getContentAsString();
         String secondEventId = objectMapper.readTree(secondResponse).get("eventId").asText();
+
+        awaitEventCount(2);
 
         mockMvc.perform(get("/api/v1/events"))
                 .andExpect(status().isOk())
@@ -278,6 +299,8 @@ class EventControllerIntegrationTest {
                             .content(payload))
                     .andExpect(status().isAccepted());
         }
+
+        awaitEventCount(7);
 
         // Dashboard mode page 0
         mockMvc.perform(get("/api/v1/events")

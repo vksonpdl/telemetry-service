@@ -1,6 +1,7 @@
 package com.example.telemetry.controller;
 
 import com.example.telemetry.exception.GlobalExceptionHandler;
+import com.example.telemetry.exception.IngestionQueueFullException;
 import com.example.telemetry.model.DashboardResponse;
 import com.example.telemetry.model.ErrorPageResponse;
 import com.example.telemetry.model.FeatureExecutionSummary;
@@ -17,6 +18,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -25,10 +27,13 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -160,5 +165,45 @@ class EventControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.errorMessage").value("Parameter 'featurePage' must be >= 0"));
+    }
+
+    @Test
+    void postInvalidPayloadsRejectSynchronouslyWithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceService\":\"auth\",\"severity\":\"INFO\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventType\":\"LOGIN\",\"sourceService\":\"auth\",\"severity\":\"BOGUS\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_SEVERITY"));
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{malformed"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("MALFORMED_JSON"));
+
+        verifyNoInteractions(eventIngestionService);
+    }
+
+    @Test
+    void postReturns503QueueFullWhenIngestionQueueIsSaturated() throws Exception {
+        when(eventIngestionService.ingest(any()))
+                .thenThrow(new IngestionQueueFullException("Event ingestion queue is full; please retry later", null));
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventType\":\"LOGIN\",\"sourceService\":\"auth\",\"severity\":\"INFO\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.errorCode").value("QUEUE_FULL"))
+                .andExpect(jsonPath("$.errorMessage").value("Event ingestion queue is full; please retry later"));
+
+        assertThat(meterRegistry.get(TelemetryMetricsRecorder.METRIC_EVENTS_ERRORS)
+                .tag("errorCode", "QUEUE_FULL")
+                .counter().count()).isEqualTo(1.0);
     }
 }

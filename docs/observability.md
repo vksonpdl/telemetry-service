@@ -11,7 +11,7 @@
 ## Distributed Tracing
 
 - Uses Micrometer Tracing with the OpenTelemetry bridge.
-- Event ingestion creates a custom span `telemetry.event.ingest` tagged with `telemetry.event.type`, `telemetry.source.service`, and `telemetry.severity`.
+- Event ingestion creates a custom span `telemetry.event.ingest` (propagated into the background ingestion thread via `ContextPropagatingTaskDecorator`) tagged with `telemetry.event.type`, `telemetry.source.service`, and `telemetry.severity`.
 
 ## Structured JSON Logging
 
@@ -30,4 +30,5 @@ All custom metrics are tagged globally with `service=telemetry-service`:
 ## Resilient Telemetry Isolation
 
 - Custom span lifecycle operations and metric recording in `EventIngestionService` and `TelemetryMetricsRecorder` catch and log runtime errors without propagating exceptions.
+- Background `EventStore` persistence failures during async ingestion are isolated, logged with correlated `traceId`/`spanId`, and counted under `telemetry_events_errors_total{errorCode="ASYNC_INGESTION_ERROR"}` without failing the `202 Accepted` HTTP response.
 - OTLP span and metrics export is intentionally unavailable; legacy OTLP environment variables do not enable it.

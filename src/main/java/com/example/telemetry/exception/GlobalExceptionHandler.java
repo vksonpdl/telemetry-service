@@ -32,6 +32,7 @@ public class GlobalExceptionHandler {
     private static final String CODE_INVALID_SEVERITY = "INVALID_SEVERITY";
     private static final String CODE_MALFORMED_JSON = "MALFORMED_JSON";
     private static final String CODE_EVENT_NOT_FOUND = "EVENT_NOT_FOUND";
+    private static final String CODE_QUEUE_FULL = "QUEUE_FULL";
     private static final String CODE_STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE";
     private static final String CODE_INTERNAL_ERROR = "INTERNAL_ERROR";
     private static final String ENDPOINT_EVENT_BY_ID = "/api/v1/events/{eventId}";
@@ -90,6 +91,18 @@ public class GlobalExceptionHandler {
                 CODE_EVENT_NOT_FOUND,
                 ex.getMessage(),
                 ENDPOINT_EVENT_BY_ID);
+    }
+
+    @ExceptionHandler(IngestionQueueFullException.class)
+    public ResponseEntity<ErrorResponse> handleIngestionQueueFullException(
+            IngestionQueueFullException ex, HttpServletRequest request) {
+        log.warn("Ingestion queue saturated for request {}: {}",
+                request != null ? request.getRequestURI() : "unknown", ex.getMessage());
+        return buildErrorResponse(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                CODE_QUEUE_FULL,
+                ex.getMessage(),
+                request);
     }
 
     @ExceptionHandler(DataAccessException.class)

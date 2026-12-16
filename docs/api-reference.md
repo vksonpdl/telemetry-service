@@ -21,6 +21,7 @@ All error responses return a uniform JSON payload (`ErrorResponse`):
 | `INVALID_SEVERITY` | `400 Bad Request` | `severity` value is not one of `INFO`, `WARN`, `ERROR` |
 | `MALFORMED_JSON` | `400 Bad Request` | Unparseable or structurally invalid JSON body |
 | `EVENT_NOT_FOUND` | `404 Not Found` | No event exists for the requested `eventId` |
+| `QUEUE_FULL` | `503 Service Unavailable` | Bounded background ingestion queue is saturated |
 | `STORAGE_UNAVAILABLE` | `503 Service Unavailable` | PostgreSQL database is unreachable, timed out, or failed a query |
 | `INTERNAL_ERROR` | `500 Internal Server Error` | Unexpected unhandled server error |
 
@@ -28,7 +29,7 @@ All error responses return a uniform JSON payload (`ErrorResponse`):
 
 ## 1. Ingest Telemetry Event (`POST /api/v1/events`)
 
-Validates and records an application telemetry event, attaches the active `traceId`, updates aggregations, and records custom spans and metrics.
+Synchronously validates the application telemetry event payload, attaches the active `traceId`, immediately returns `202 Accepted` (`EventIngestionResponse`), and persists the event to `EventStore` asynchronously in the background with trace correlation and custom metrics. If the bounded background queue is full, excess requests are rejected synchronously with `503 Service Unavailable` (`QUEUE_FULL`).
 
 - **Request Body** (`EventIngestionRequest`):
   - `eventType` (`string`, required, non-blank)

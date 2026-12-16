@@ -1,6 +1,7 @@
 package com.example.telemetry.service;
 
 import com.example.telemetry.exception.EventNotFoundException;
+import com.example.telemetry.exception.IngestionQueueFullException;
 import com.example.telemetry.model.DashboardResponse;
 import com.example.telemetry.model.EventIngestionRequest;
 import com.example.telemetry.model.EventIngestionResponse;
@@ -17,12 +18,22 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -52,11 +63,13 @@ class EventIngestionServiceTest {
         eventStore = new InMemoryEventStore();
         meterRegistry = new SimpleMeterRegistry();
         metricsRecorder = new TelemetryMetricsRecorder(meterRegistry);
-        service = new EventIngestionService(eventStore, metricsRecorder, tracer);
+        TaskExecutor directExecutor = Runnable::run;
+        service = new EventIngestionService(eventStore, metricsRecorder, tracer, directExecutor);
     }
 
     @Test
     void ingestExecutesInsideCustomSpanAndRecordsMetrics() {
+        when(tracer.currentSpan()).thenReturn(span);
         when(tracer.nextSpan()).thenReturn(span);
         when(span.name(anyString())).thenReturn(span);
         when(span.start()).thenReturn(span);
@@ -113,6 +126,7 @@ class EventIngestionServiceTest {
 
     @Test
     void getEventsAndGetEventByIdReturnPersistedEventsAndValidateInputs() {
+        when(tracer.currentSpan()).thenReturn(span);
         when(tracer.nextSpan()).thenReturn(span);
         when(span.name(anyString())).thenReturn(span);
         when(span.start()).thenReturn(span);
@@ -183,5 +197,83 @@ class EventIngestionServiceTest {
         assertThatThrownBy(() -> service.getDashboard("1d", null, -1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("page");
+    }
+
+    @Test
+    void ingestReturnsImmediatelyWhileEventStorePersistsInBackground() throws Exception {
+        EventStore slowStore = mock(EventStore.class);
+        CountDownLatch storeStarted = new CountDownLatch(1);
+        CountDownLatch releaseStore = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            storeStarted.countDown();
+            releaseStore.await(2, TimeUnit.SECONDS);
+            return null;
+        }).when(slowStore).record(any(TelemetryEvent.class));
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            EventIngestionService asyncService = new EventIngestionService(
+                    slowStore, metricsRecorder, tracer, pool::execute);
+
+            EventIngestionResponse response = asyncService.ingest(EventIngestionRequest.builder()
+                    .eventType("ASYNC_TEST")
+                    .sourceService("worker")
+                    .severity(Severity.INFO)
+                    .build());
+
+            assertThat(response.getStatus()).isEqualTo("ACCEPTED");
+            assertThat(response.getEventId()).isNotBlank();
+            assertThat(storeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            releaseStore.countDown();
+        } finally {
+            pool.shutdown();
+            pool.awaitTermination(2, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void ingestThrowsIngestionQueueFullExceptionWhenExecutorRejectsTask() {
+        TaskExecutor rejectingExecutor = task -> {
+            throw new TaskRejectedException("Queue full");
+        };
+        EventIngestionService saturatedService = new EventIngestionService(
+                eventStore, metricsRecorder, tracer, rejectingExecutor);
+
+        EventIngestionRequest request = EventIngestionRequest.builder()
+                .eventType("OVERLOAD")
+                .sourceService("gateway")
+                .severity(Severity.WARN)
+                .build();
+
+        assertThatThrownBy(() -> saturatedService.ingest(request))
+                .isInstanceOf(IngestionQueueFullException.class)
+                .hasMessageContaining("queue is full");
+    }
+
+    @Test
+    void backgroundEventStoreFailureIsIsolatedAndRecordsAsyncErrorMetric() {
+        EventStore failingStore = mock(EventStore.class);
+        doThrow(new RuntimeException("DB connection lost")).when(failingStore).record(any(TelemetryEvent.class));
+        when(tracer.nextSpan()).thenReturn(span);
+        when(span.name(anyString())).thenReturn(span);
+        when(span.start()).thenReturn(span);
+        when(tracer.withSpan(span)).thenReturn(spanInScope);
+
+        EventIngestionService failingService = new EventIngestionService(
+                failingStore, metricsRecorder, tracer, Runnable::run);
+
+        EventIngestionResponse response = failingService.ingest(EventIngestionRequest.builder()
+                .eventType("FAIL_TEST")
+                .sourceService("billing")
+                .severity(Severity.ERROR)
+                .build());
+
+        assertThat(response.getStatus()).isEqualTo("ACCEPTED");
+        verify(span).end();
+        assertThat(meterRegistry.get(TelemetryMetricsRecorder.METRIC_EVENTS_ERRORS)
+                .tag("errorCode", "ASYNC_INGESTION_ERROR")
+                .counter().count()).isEqualTo(1.0);
+        assertThat(meterRegistry.get(TelemetryMetricsRecorder.METRIC_PROCESSING_DURATION)
+                .timer().count()).isEqualTo(1L);
     }
 }

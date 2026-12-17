@@ -1,0 +1,66 @@
+name: SDD Gate
+
+on:
+  pull_request:
+    branches: [ main, master, develop ]
+
+jobs:
+  verify-sdd-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify Spec Kit Artifacts & Checklist
+        shell: bash
+        run: |
+          BRANCH="${{ github.head_ref }}"
+          # Extract feature ID prefix (e.g., PROJ-123 or 001) from branch name
+          FEATURE_ID=$(echo "$BRANCH" | grep -oE '^[A-Za-z]+-[0-9]+|^[0-9]+' || true)
+
+          if [ -z "$FEATURE_ID" ]; then
+            echo "::error::Branch '$BRANCH' must start with a feature or ticket ID (e.g., PROJ-123-feature or 001-feature)."
+            exit 1
+          fi
+
+          SPEC_DIR=$(find specs -maxdepth 1 -type d -name "${FEATURE_ID}-*" | head -n 1)
+          if [ -z "$SPEC_DIR" ]; then
+            echo "::error::Missing specs/${FEATURE_ID}-* directory. Run /speckit-specify before opening a PR."
+            exit 1
+          fi
+
+          for req_file in "spec.md" "plan.md" "tasks.md"; do
+            if [ ! -s "$SPEC_DIR/$req_file" ]; then
+              echo "::error::Missing or empty $SPEC_DIR/$req_file"
+              exit 1
+            fi
+          done
+
+          # Fail if unresolved clarification markers remain
+          if grep -rn "\[NEEDS CLARIFICATION" "$SPEC_DIR/spec.md"; then
+            echo "::error::Unresolved [NEEDS CLARIFICATION] items found in $SPEC_DIR/spec.md"
+            exit 1
+          fi
+
+          # Fail if tasks.md still has unchecked tasks
+          if grep -qE '^\s*-\s*\[ \]' "$SPEC_DIR/tasks.md"; then
+            echo "::error::Incomplete tasks found in $SPEC_DIR/tasks.md. Complete all tasks before merging."
+            exit 1
+          fi
+
+          echo "SDD artifacts verified in $SPEC_DIR"
+
+      - name: Verify Telemetry Service Lifecycle Events (Optional)
+        if: vars.TELEMETRY_SERVICE_URL != ''
+        shell: bash
+        run: |
+          FEATURE_ID=$(echo "${{ github.head_ref }}" | grep -oE '^[A-Za-z]+-[0-9]+|^[0-9]+')
+          RESPONSE=$(curl -fsS "${{ vars.TELEMETRY_SERVICE_URL }}/api/v1/events?featureId=${FEATURE_ID}")
+          for phase in "SPECKIT_SPECIFY" "SPECKIT_PLAN" "SPECKIT_TASKS"; do
+            if ! echo "$RESPONSE" | grep -q "$phase"; then
+              echo "::error::Missing $phase telemetry event for $FEATURE_ID in telemetry-service."
+              exit 1
+            fi
+          done
